@@ -1,0 +1,19 @@
+# Data & Quant Math
+pandas==2.2.3
+numpy==2.2.3
+scipy==1.15.2
+
+# Database (PostgreSQL / TimescaleDB)
+psycopg[binary,pool]==3.2.4
+
+# HTTP & Retries
+httpx==0.28.1
+tenacity==9.0.0
+
+# Config
+pydantic==2.10.6
+pydantic-settings==2.8.0
+
+# Dev & Testing
+pytest==8.3.5
+ruff==0.9.9

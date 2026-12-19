@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+README.md
+Makefile
+docker-compose.yml
+db/
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+logs/
