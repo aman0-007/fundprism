@@ -2,6 +2,7 @@ import sys
 import time
 
 from core import close_pool, get_logger
+from core.db import get_connection
 from ingest import fetch_amfi_daily_navs, fetch_scheme_history
 from repositories import get_active_funds, upsert_funds, upsert_nav_history
 
@@ -21,8 +22,18 @@ def run_backfill(scheme_codes: list[int] | None = None, delay_sec: float = 0.25)
 
     if scheme_codes is None:
         active = get_active_funds(option_type="GROWTH")
-        scheme_codes = [f["scheme_code"] for f in active]
-
+        all_codes = [
+            f["scheme_code"]
+            for f in active
+            if f.get("plan_type") == "DIRECT"  # Remove this line if you also want Regular plans
+        ]
+        # Skip schemes already backfilled (makes the job 100% resumable)
+        with get_connection() as conn, conn.cursor() as cur:
+            cur.execute("SELECT scheme_code FROM nav_history "
+                        "GROUP BY scheme_code HAVING COUNT(*) >= 30;")
+            done = {int(r["scheme_code"]) for r in cur.fetchall()}
+        scheme_codes = [c for c in all_codes if c not in done]
+        
     logger.info("Backfilling history for %d schemes...", len(scheme_codes))
     total_rows = 0
     failed: list[int] = []

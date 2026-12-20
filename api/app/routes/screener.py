@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Query
 
+from app.core.cache import cache_get, cache_set
 from app.repositories import screener_repo
 from app.schemas.screener import ScreenerFiltersResponse, ScreenerResponse, SearchResultItem
 
@@ -21,6 +22,14 @@ def screener(
     limit: int = Query(25, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ) -> ScreenerResponse:
+    cache_key = (
+        f"fundprism:screener:{category}:{amc_name}:{plan_type}:{option_type}:"
+        f"{only_with_metrics}:{sort_by}:{sort_dir}:{limit}:{offset}"
+    )
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return ScreenerResponse(**cached)
+
     total, items = screener_repo.query_screener(
         category=category,
         amc_name=amc_name,
@@ -32,7 +41,9 @@ def screener(
         limit=limit,
         offset=offset,
     )
-    return ScreenerResponse(total=total, limit=limit, offset=offset, items=items)
+    resp = ScreenerResponse(total=total, limit=limit, offset=offset, items=items)
+    cache_set(cache_key, resp.model_dump(mode="json"))
+    return resp
 
 
 @router.get("/search", response_model=list[SearchResultItem])
@@ -43,6 +54,14 @@ def search(
     rows = screener_repo.search_funds(query=q, limit=limit)
     return [SearchResultItem(**r) for r in rows]
 
+
 @router.get("/screener/filters", response_model=ScreenerFiltersResponse)
 def screener_filters() -> ScreenerFiltersResponse:
-    return ScreenerFiltersResponse(**screener_repo.get_screener_filters())
+    cache_key = "fundprism:screener:filters"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return ScreenerFiltersResponse(**cached)
+
+    data = screener_repo.get_screener_filters()
+    cache_set(cache_key, data)
+    return ScreenerFiltersResponse(**data)

@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException
 
+from app.core.cache import get_redis
 from app.core.db import get_connection
 
 router = APIRouter(tags=["Health"])
@@ -16,4 +17,12 @@ def health_check() -> dict[str, str]:
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Database unreachable: {exc}") from exc
 
-    return {"status": "ok", "database": "connected"}
+    redis_status = "disabled"
+    client = get_redis()
+    if client is not None:
+        try:
+            redis_status = "connected" if client.ping() else "unavailable"
+        except Exception:
+            redis_status = "unavailable"
+
+    return {"status": "ok", "database": "connected", "redis": redis_status}

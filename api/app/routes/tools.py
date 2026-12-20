@@ -2,6 +2,7 @@ from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query
 
+from app.core.cache import cache_get, cache_set
 from app.repositories import tools_repo
 from app.schemas.tools import BacktestPoint, BacktestResponse, OverlapResponse, OverlapStock
 
@@ -31,7 +32,6 @@ def _compute_xirr(cashflows: list[tuple[date, float]]) -> float | None:
         rate = max(new_rate, -0.99)
     return None
 
-
 @router.get("/overlap", response_model=OverlapResponse)
 def portfolio_overlap(
     scheme_a: int = Query(...),
@@ -40,18 +40,24 @@ def portfolio_overlap(
     if scheme_a == scheme_b:
         raise HTTPException(status_code=400, detail="Provide two different scheme codes")
 
+    cache_key = f"fundprism:overlap:{scheme_a}:{scheme_b}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return OverlapResponse(**cached)
+
     rows = tools_repo.get_portfolio_overlap(scheme_a, scheme_b)
     stocks = [OverlapStock(**r) for r in rows]
     total_overlap = round(sum(s.overlap_pct for s in stocks), 2)
 
-    return OverlapResponse(
+    resp = OverlapResponse(
         scheme_a=scheme_a,
         scheme_b=scheme_b,
         total_overlap_pct=total_overlap,
         common_stocks_count=len(stocks),
         common_stocks=stocks,
     )
-
+    cache_set(cache_key, resp.model_dump(mode="json"))
+    return resp
 
 @router.get("/backtest", response_model=BacktestResponse)
 def backtest(

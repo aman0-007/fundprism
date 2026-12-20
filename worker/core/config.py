@@ -23,6 +23,7 @@ class WorkerSettings(BaseSettings):
     # External Data Sources
     mfapi_base_url: str = Field("https://api.mfapi.in", alias="MFAPI_BASE_URL")
     amfi_nav_url: str = Field("https://www.amfiindia.com/spages/NAVAll.txt", alias="AMFI_NAV_URL")
+    redis_url: str = Field("", alias="REDIS_URL")
     holdings_api_url: str = Field("", alias="HOLDINGS_API_URL")
     holdings_api_key: str = Field("", alias="HOLDINGS_API_KEY")
     holdings_api_host: str = Field("", alias="HOLDINGS_API_HOST")

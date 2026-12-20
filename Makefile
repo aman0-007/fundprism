@@ -1,10 +1,11 @@
-.PHONY: up down build logs migrate-up migrate-down run-worker db-shell reset-db
+.PHONY: up down build logs migrate-up migrate-down run-worker run-holdings \
+        db-shell flush-cache reset-db bootstrap-prod lint test
 
-include .env
+-include .env
 export
 
 up:
-	docker compose up -d db api
+	docker compose up -d db redis api
 
 build:
 	docker compose build
@@ -13,7 +14,7 @@ down:
 	docker compose down
 
 logs:
-	docker compose logs -f api db
+	docker compose logs -f api db redis
 
 migrate-up:
 	docker compose --profile tools run --rm migrate up
@@ -24,12 +25,40 @@ migrate-down:
 run-worker:
 	docker compose --profile tools run --rm worker
 
+run-holdings:
+	docker compose --profile tools run --rm worker python -m jobs.monthly_holdings
+
 db-shell:
 	docker compose exec db psql -U $(POSTGRES_USER) -d $(POSTGRES_DB)
 
+flush-cache:
+	docker compose exec redis redis-cli FLUSHDB
+
 reset-db:
 	docker compose down -v
-	docker compose up -d db
+	docker compose up -d db redis
 	@echo "Waiting for DB to be ready..."
 	@sleep 5
 	$(MAKE) migrate-up
+
+bootstrap-prod:
+	@echo "0/5 Applying database migrations..."
+	$(MAKE) migrate-up
+	@echo "1/5 Seeding all AMFI schemes into funds table..."
+	docker compose --profile tools run --rm worker
+	@echo "2/5 Seeding automated proxy benchmarks & mapping categories..."
+	docker compose --profile tools run --rm worker python -m jobs.seed_benchmarks
+	@echo "3/5 Backfilling 10+ year NAV history for all Direct Growth funds..."
+	docker compose --profile tools run --rm worker python -m jobs.backfill_history
+	@echo "4/5 Computing all quant metrics & chart series across full history..."
+	docker compose --profile tools run --rm worker
+	@echo "5/5 Syncing SEBI monthly holdings, AUM, and expense ratios..."
+	docker compose --profile tools run --rm worker python -m jobs.monthly_holdings
+
+lint:
+	docker compose --profile tools run --rm worker ruff check .
+	docker compose exec api ruff check .
+
+test:
+	docker compose --profile tools run --rm worker pytest
+	docker compose exec api pytest
