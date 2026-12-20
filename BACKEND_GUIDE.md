@@ -6,23 +6,9 @@ This document is the complete technical reference for building, deploying, opera
 
 ## 1. Environment Variables (`.env`)
 
-Never commit `.env` to Git. Keep `.env.example` updated as a template.
+Never commit `.env` to Git. Keep `.env.example` updated as the single source of truth.
 
-```env
-# PostgreSQL / TimescaleDB
-POSTGRES_USER=fundprism
-POSTGRES_PASSWORD=strong_password_here
-POSTGRES_DB=fundprism
-DATABASE_URL=postgresql://fundprism:strong_password_here@db:5432/fundprism
-
-# Redis Cache
-REDIS_URL=redis://redis:6379/0
-
-# Freemium Holdings API (MF Forecast via RapidAPI)
-HOLDINGS_API_URL=[https://indian-mutual-fund-portfolio-holding.p.rapidapi.com/funds/](https://indian-mutual-fund-portfolio-holding.p.rapidapi.com/funds/){scheme_code}/holdings
-HOLDINGS_API_HOST=indian-mutual-fund-portfolio-holding.p.rapidapi.com
-HOLDINGS_API_KEY=your_rapidapi_key_here
-```
+See `.env.example` for all required variables (`POSTGRES_*`, `DATABASE_URL` with `?sslmode=disable`, `REDIS_URL`, worker settings, and RapidAPI keys).
 
 ---
 
@@ -43,6 +29,7 @@ docker compose --profile tools build worker
 ### Everyday Make Targets
 | Command | What It Does |
 | :--- | :--- |
+| `make build` | Builds all Docker images |
 | `make up` | Starts `db`, `redis`, and `api` in detached mode |
 | `make down` | Stops and removes running containers (preserves DB volume) |
 | `make logs` | Tails live logs for `api`, `db`, and `redis` |
@@ -61,7 +48,7 @@ docker compose --profile tools build worker
 Migrations live in `db/migrations/` and run via the `migrate` tool container (`--profile tools`).
 
 - **`0001_init_schema.{up,down}.sql`**: Creates core tables (`funds`, `nav_history`, `benchmarks`, `benchmark_history`, `fund_metrics_latest`, `fund_chart_series`, `fund_holdings`, `nav_anomalies`) and indexes.
-- **`0002_nav_hypertable_compression.{up,down}.sql`**: Converts `nav_history` into a TimescaleDB hypertable and enables compression policies for long-term storage efficiency.
+- **`0002_nav_hypertable_compression.{up,down}.sql`**: Converts `nav_history` and `benchmark_history` into TimescaleDB hypertables and enables compression policies for long-term storage efficiency.
 
 ### Commands
 ```bash
@@ -104,7 +91,8 @@ make bootstrap-prod
 6. **`5/5` (`jobs.monthly_holdings`)**: Pulls monthly SEBI stock holdings, AUM, and expense ratios for all active Direct Growth funds, then flushes Redis.
 
 ### Step 4: Reverse Proxy & Firewall
-- Configure `proxy/Caddyfile` with your domain name to terminate HTTPS and reverse-proxy traffic to `api:8000`.
+
+- Configure the host-level Nginx reverse proxy with your domain name to terminate HTTPS and forward API traffic to the Docker-hosted API service on port `8000`.
 - Keep PostgreSQL (`5432`) and Redis (`6379`) blocked from the public internet using your VPS firewall (`ufw` / security groups). Only expose ports `80` and `443`.
 
 ---
@@ -182,12 +170,12 @@ Open crontab on the VPS (`crontab -e`) and add these two schedules (adjust `/pat
 | `worker/tests/test_validators.py` | Verifies the NAV circuit breaker quarantines bad rows |
 
 ### Root & Proxy
+
 | File | Responsibility |
 | :--- | :--- |
 | `docker-compose.yml` | Defines `db` (TimescaleDB), `redis`, `api`, and `--profile tools` services (`worker`, `migrate`) |
 | `Makefile` | Unified CLI shortcuts for dev, testing, linting, migrations, and `bootstrap-prod` |
-| `proxy/Caddyfile` | Caddy reverse proxy configuration for production HTTPS |
-
+| `Host-level Nginx` | Handles production HTTPS termination and reverse proxying to the Docker-hosted API |
 ---
 
 ## 7. Running Targeted Jobs Manually (Debugging)

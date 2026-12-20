@@ -25,9 +25,9 @@ AMFI / MFapi.in / RapidAPI (SEBI Holdings)
       └─────────┬─────────┘
                 │
                 ▼
-      ┌───────────────────┐
-      │   Caddy (Proxy)   │  Automatic HTTPS & Reverse Proxy
-      └───────────────────┘
+      ┌──────────────────────────────┐
+      │   Nginx (Host-level Proxy)   │  Automatic HTTPS & Reverse Proxy
+      └──────────────────────────────┘
 ```
 
 ## Core Capabilities
@@ -44,9 +44,9 @@ AMFI / MFapi.in / RapidAPI (SEBI Holdings)
 | :--- | :--- |
 | **API** | Python 3.13, FastAPI, Uvicorn, Pydantic v2, `psycopg` v3 |
 | **Worker** | Python 3.13, `httpx`, NumPy/Pandas quant calculators |
-| **Database** | PostgreSQL + TimescaleDB (hypertable compression on `nav_history`) |
+| **Database** | PostgreSQL + TimescaleDB (hypertable compression on `nav_history` and `benchmark_history`) |
 | **Cache** | Redis 7 (Alpine) |
-| **Proxy & Infra** | Docker Compose, Caddy, GNU Make |
+| **Proxy & Infra** | Docker Compose, Nginx (host-level reverse proxy), GNU Make |
 | **Quality** | Ruff (linter/formatter), Pytest |
 
 ## Quick Start (Local Development)
@@ -63,6 +63,7 @@ AMFI / MFapi.in / RapidAPI (SEBI Holdings)
    make migrate-up
    ```
 
+```markdown
 3. **Verify health:**
    ```bash
    curl -s http://localhost:8000/health
@@ -88,5 +89,11 @@ AMFI / MFapi.in / RapidAPI (SEBI Holdings)
 | `GET` | `/api/v1/funds/{scheme_code}/holdings` | Latest monthly SEBI stock holdings |
 | `GET` | `/api/v1/tools/overlap?scheme_a=...&scheme_b=...` | Common stocks and total percentage portfolio overlap |
 | `GET` | `/api/v1/tools/backtest` | SIP or Lumpsum historical backtester with XIRR |
+
+### Interactive API Documentation
+Once the API container is running, browse and test all endpoints directly in the browser:
+- **Swagger UI:** `http://localhost:8000/docs`
+- **ReDoc:** `http://localhost:8000/redoc`
+- **OpenAPI Schema:** `http://localhost:8000/openapi.json`
 
 For full operational runbooks, production deployment, cron setup, and file-by-file documentation, see [`BACKEND_GUIDE.md`](./BACKEND_GUIDE.md).

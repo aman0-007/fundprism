@@ -8,6 +8,7 @@ from calculators import (
     compute_trailing_returns,
 )
 from core import close_pool, get_logger, get_settings
+from core.cache import clear_api_cache
 from ingest import fetch_amfi_daily_navs
 from jobs.seed_benchmarks import BENCHMARK_PROXIES
 from repositories import (
@@ -108,6 +109,9 @@ def run_nightly_pipeline() -> None:
         except Exception as exc:
             logger.error("Calculation failed for scheme %d: %s", code, exc)
             errors += 1
+
+    # 4. Clear API cache after all metrics and charts are updated
+    clear_api_cache()
 
     logger.info(
         "=== Nightly Pipeline Finished | Processed: %d | Errors: %d ===",

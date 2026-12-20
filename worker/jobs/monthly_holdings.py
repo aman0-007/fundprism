@@ -2,6 +2,7 @@ import sys
 import time
 
 from core import close_pool, get_logger
+from core.cache import clear_api_cache
 from ingest.holdings_client import fetch_scheme_holdings
 from repositories.fund_repo import get_active_growth_scheme_codes
 from repositories.holdings_repo import update_fund_aum_and_ter, upsert_fund_holdings
@@ -26,6 +27,9 @@ def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
                 total_rows += inserted
         time.sleep(0.25)  # Stay comfortably under 1,000 req/hr limit
 
+    # Clear API cache after holdings sync
+    clear_api_cache()
+    
     logger.info(
         "=== Monthly Holdings Sync Finished | Schemes synced: %d | Holding rows: %d ===",
         synced,
