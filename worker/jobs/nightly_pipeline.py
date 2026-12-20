@@ -1,4 +1,5 @@
 from calculators import (
+    compute_calendar_returns,
     compute_drawdown,
     compute_monthly_heatmap,
     compute_passive_metrics,
@@ -8,6 +9,7 @@ from calculators import (
 )
 from core import close_pool, get_logger, get_settings
 from ingest import fetch_amfi_daily_navs
+from jobs.seed_benchmarks import BENCHMARK_PROXIES
 from repositories import (
     get_active_funds,
     get_benchmark_series,
@@ -19,6 +21,7 @@ from repositories import (
     upsert_funds,
     upsert_nav_history,
 )
+from repositories.benchmark_repo import sync_benchmark_from_proxy_nav
 from validators import validate_nav_batch
 
 logger = get_logger("jobs.nightly_pipeline")
@@ -42,6 +45,9 @@ def run_nightly_pipeline() -> None:
         "NAV Sync: %d valid upserted | %d anomalies quarantined.", inserted_navs, quarantined
     )
 
+    for _, ticker, proxy_code, _ in BENCHMARK_PROXIES:
+        sync_benchmark_from_proxy_nav(ticker, proxy_code)
+        
     # 3. Pre-compute metrics & chart blobs for all active Growth funds
     active_funds = get_active_funds(option_type="GROWTH")
     benchmark_cache = {}
@@ -69,6 +75,8 @@ def run_nightly_pipeline() -> None:
             trailing = compute_trailing_returns(nav_series)
             dd = compute_drawdown(nav_series)
             rolling_3y = compute_rolling_returns(nav_series, window_years=3)
+            rolling_5y = compute_rolling_returns(nav_series, window_years=5)
+            calendar_rets = compute_calendar_returns(nav_series)
             risk = compute_risk_metrics(
                 nav_series, bench_series, risk_free_rate=settings.risk_free_rate
             )
@@ -92,6 +100,8 @@ def run_nightly_pipeline() -> None:
             upsert_fund_metrics(code, as_of_date, metrics_payload)
             upsert_chart_series(code, "drawdown", dd["series"])
             upsert_chart_series(code, "rolling_3y", rolling_3y["series"])
+            upsert_chart_series(code, "rolling_5y", rolling_5y["series"])
+            upsert_chart_series(code, "calendar_returns", calendar_rets)
             upsert_chart_series(code, "monthly_heatmap", heatmap)
 
             processed += 1

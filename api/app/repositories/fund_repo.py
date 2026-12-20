@@ -64,7 +64,9 @@ def get_fund_charts(scheme_code: int) -> dict[str, Any]:
         "scheme_code": scheme_code,
         "drawdown": [],
         "rolling_3y": [],
+        "rolling_5y": [],
         "monthly_heatmap": [],
+        "calendar_returns": [],
     }
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(sql, (scheme_code,))

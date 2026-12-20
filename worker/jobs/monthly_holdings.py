@@ -1,39 +1,41 @@
+import sys
 import time
 
 from core import close_pool, get_logger
-from ingest import fetch_scheme_holdings
-from repositories import get_active_funds, upsert_holdings
+from ingest.holdings_client import fetch_scheme_holdings
+from repositories.fund_repo import get_active_growth_scheme_codes
+from repositories.holdings_repo import update_fund_aum_and_ter, upsert_fund_holdings
 
 logger = get_logger("jobs.monthly_holdings")
 
 
-def run_monthly_holdings_sync(delay_sec: float = 0.25) -> None:
-    logger.info("=== Monthly Holdings Sync Started ===")
-    active_funds = get_active_funds(option_type="GROWTH")
+def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
+    codes = scheme_codes or get_active_growth_scheme_codes()
+    logger.info("=== Monthly Holdings Sync Started for %d schemes ===", len(codes))
 
+    synced = 0
     total_rows = 0
-    errors = 0
 
-    for fund in active_funds:
-        code = fund["scheme_code"]
-        try:
-            holdings = fetch_scheme_holdings(code)
-            if holdings:
-                total_rows += upsert_holdings(holdings)
-        except Exception as exc:
-            logger.error("Holdings sync failed for scheme %d: %s", code, exc)
-            errors += 1
-        time.sleep(delay_sec)
+    for code in codes:
+        result = fetch_scheme_holdings(code)
+        if result:
+            update_fund_aum_and_ter(code, result["aum_cr"], result["ber_pct"])
+            inserted = upsert_fund_holdings(result["holdings"])
+            if inserted > 0:
+                synced += 1
+                total_rows += inserted
+        time.sleep(0.25)  # Stay comfortably under 1,000 req/hr limit
 
     logger.info(
-        "=== Monthly Holdings Sync Finished | Rows: %d | Errors: %d ===",
+        "=== Monthly Holdings Sync Finished | Schemes synced: %d | Holding rows: %d ===",
+        synced,
         total_rows,
-        errors,
     )
 
 
 if __name__ == "__main__":
+    cli_codes = [int(arg) for arg in sys.argv[1:]] if len(sys.argv) > 1 else None
     try:
-        run_monthly_holdings_sync()
+        run_monthly_holdings(cli_codes)
     finally:
         close_pool()

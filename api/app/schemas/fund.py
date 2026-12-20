@@ -72,7 +72,9 @@ class FundChartsResponse(BaseModel):
     scheme_code: int
     drawdown: list[dict[str, Any]] = []
     rolling_3y: list[dict[str, Any]] = []
+    rolling_5y: list[dict[str, Any]] = []
     monthly_heatmap: list[dict[str, Any]] = []
+    calendar_returns: list[dict[str, Any]] = []
 
 
 class HoldingItem(BaseModel):

@@ -79,7 +79,16 @@ def fetch_amfi_daily_navs() -> tuple[list[dict[str, Any]], list[NavRecord]]:
 
         parts = [p.strip() for p in line.split(";")]
         if len(parts) >= 8:
-            scheme_code_str, isin_growth, isin_reinv, scheme_name, plan_col, option_col, nav_str, date_str = parts[:8]
+            (
+                scheme_code_str,
+                isin_growth,
+                isin_reinv,
+                scheme_name,
+                plan_col,
+                option_col,
+                nav_str,
+                date_str,
+            ) = parts[:8]
         elif len(parts) >= 6:
             scheme_code_str, isin_growth, isin_reinv, scheme_name, nav_str, date_str = parts[:6]
             plan_col, option_col = "", ""

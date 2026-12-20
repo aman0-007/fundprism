@@ -25,6 +25,7 @@ class WorkerSettings(BaseSettings):
     amfi_nav_url: str = Field("https://www.amfiindia.com/spages/NAVAll.txt", alias="AMFI_NAV_URL")
     holdings_api_url: str = Field("", alias="HOLDINGS_API_URL")
     holdings_api_key: str = Field("", alias="HOLDINGS_API_KEY")
+    holdings_api_host: str = Field("", alias="HOLDINGS_API_HOST")
 
     # Financial & Validation Defaults
     risk_free_rate_pct: float = Field(6.5, alias="RISK_FREE_RATE_PCT")

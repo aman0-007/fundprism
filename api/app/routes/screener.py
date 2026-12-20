@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Query
 
 from app.repositories import screener_repo
-from app.schemas.screener import ScreenerResponse, SearchResultItem
+from app.schemas.screener import ScreenerFiltersResponse, ScreenerResponse, SearchResultItem
 
 router = APIRouter(prefix="/api/v1", tags=["Screener & Search"])
 
@@ -42,3 +42,7 @@ def search(
 ) -> list[SearchResultItem]:
     rows = screener_repo.search_funds(query=q, limit=limit)
     return [SearchResultItem(**r) for r in rows]
+
+@router.get("/screener/filters", response_model=ScreenerFiltersResponse)
+def screener_filters() -> ScreenerFiltersResponse:
+    return ScreenerFiltersResponse(**screener_repo.get_screener_filters())

@@ -90,3 +90,23 @@ def search_funds(query: str, limit: int = 15) -> list[dict[str, Any]]:
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(sql, (pattern, pattern, limit))
         return list(cur.fetchall())
+
+def get_screener_filters() -> dict[str, list[str]]:
+    cat_sql = """
+        SELECT DISTINCT category
+        FROM funds
+        WHERE is_active = TRUE AND category IS NOT NULL
+        ORDER BY category ASC;
+    """
+    amc_sql = """
+        SELECT DISTINCT amc_name
+        FROM funds
+        WHERE is_active = TRUE AND amc_name IS NOT NULL
+        ORDER BY amc_name ASC;
+    """
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(cat_sql)
+        categories = [r["category"] for r in cur.fetchall()]
+        cur.execute(amc_sql)
+        amcs = [r["amc_name"] for r in cur.fetchall()]
+    return {"categories": categories, "amcs": amcs}

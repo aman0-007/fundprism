@@ -34,3 +34,7 @@ class SearchResultItem(BaseModel):
     category: str
     plan_type: str
     option_type: str
+
+class ScreenerFiltersResponse(BaseModel):
+    categories: list[str]
+    amcs: list[str]

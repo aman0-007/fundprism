@@ -78,3 +78,17 @@ def get_active_funds(option_type: str = "GROWTH") -> list[dict[str, Any]]:
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(sql, (option_type,))
         return list(cur.fetchall())
+
+def get_active_growth_scheme_codes() -> list[int]:
+    """Returns scheme codes for all active Direct Growth funds."""
+    sql = """
+        SELECT scheme_code
+        FROM funds
+        WHERE is_active = TRUE
+          AND plan_type = 'DIRECT'
+          AND option_type = 'GROWTH'
+        ORDER BY scheme_code ASC;
+    """
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(sql)
+        return [int(row["scheme_code"]) for row in cur.fetchall()]
