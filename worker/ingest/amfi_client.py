@@ -17,6 +17,10 @@ _VARIANT_STRIP_RE = re.compile(
     re.IGNORECASE,
 )
 
+def _normalize_category(raw: str) -> str:
+    """Collapses AMFI plural/spacing inconsistencies into canonical category strings."""
+    cleaned = re.sub(r"\s+", " ", raw.strip())
+    return cleaned.replace("Schemes -", "Scheme -")
 
 def _derive_parent_fund_id(amc_name: str, scheme_name: str) -> str:
     """Creates a stable deterministic ID grouping Direct/Regular/Growth/IDCW variants."""
@@ -72,7 +76,7 @@ def fetch_amfi_daily_navs() -> tuple[list[dict[str, Any]], list[NavRecord]]:
 
         if ";" not in line:
             if line.startswith("Open Ended Schemes") or line.startswith("Close Ended Schemes"):
-                current_category = line
+                current_category = _normalize_category(line)
             else:
                 current_amc = line
             continue
@@ -126,9 +130,11 @@ def fetch_amfi_daily_navs() -> tuple[list[dict[str, Any]], list[NavRecord]]:
                 "plan_type": plan_type,
                 "option_type": option_type,
                 "is_passive": is_passive,
+                "is_active": not current_category.startswith("Close Ended"),
             }
         )
         nav_records.append(NavRecord(scheme_code=scheme_code, nav_date=nav_date, nav=nav_val))
 
     logger.info("Parsed %d funds and %d NAV records from AMFI.", len(funds), len(nav_records))
     return funds, nav_records
+

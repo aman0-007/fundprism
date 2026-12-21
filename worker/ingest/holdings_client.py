@@ -1,4 +1,5 @@
-from datetime import date
+import hashlib
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -7,6 +8,40 @@ from core.config import get_settings
 from core.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _prev_month_end(ref: date | None = None) -> date:
+    today = ref or date.today()
+    return today.replace(day=1) - timedelta(days=1)
+
+
+def _infer_asset_class(item: dict[str, Any], name: str, has_isin: bool) -> str:
+    raw = (item.get("asset_class") or item.get("instrument_type") or "").strip().upper()
+    if raw in {"EQUITY", "DEBT", "CASH", "OTHER"}:
+        return raw
+    lower = f"{raw} {name}".lower()
+    if any(k in lower for k in ("treps", "cash", "net receivable", "net current", "tri-party")):
+        return "CASH"
+    debt_keywords = ("g-sec", "bond", "debenture", "ncd", "t-bill", "cp ", "cd ", "debt")
+    if any(k in lower for k in debt_keywords):
+        return "DEBT"
+    return "EQUITY" if has_isin else "OTHER"
+
+
+def _synthetic_isin(name: str) -> str:
+    digest = hashlib.sha256(name.lower().strip().encode("utf-8")).hexdigest()[:12].upper()
+    return f"NONISIN_{digest}"
+
+
+def _extract_float(payload: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+    for key in keys:
+        val = payload.get(key)
+        if val is not None and val != "":
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                continue
+    return None
 
 
 def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
@@ -40,37 +75,60 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
         return None
 
     raw_holdings = payload.get("holdings") or []
-    as_of_raw = payload.get("as_of_date") or payload.get("disclosure_date")
-    as_of = date.fromisoformat(as_of_raw[:10]) if isinstance(as_of_raw, str) else date.today()
+    as_of_raw = (
+        payload.get("as_of_date")
+        or payload.get("disclosure_date")
+        or payload.get("portfolio_date")
+    )
+    as_of = (
+        date.fromisoformat(as_of_raw[:10])
+        if isinstance(as_of_raw, str) and len(as_of_raw) >= 10
+        else _prev_month_end()
+    )
 
-    normalized_holdings = []
+    parsed_rows: list[tuple[dict[str, Any], str, str, bool, float]] = []
     for item in raw_holdings:
-        isin = (item.get("isin") or item.get("stock_isin") or "").strip()
         name = (item.get("stock_name") or item.get("name") or "").strip()
-        weight = item.get("weight_pct") or item.get("weight") or item.get("percentage")
-        if not isin or not name or weight is None:
+        raw_weight = item.get("weight_pct")
+        if raw_weight is None:
+            raw_weight = item.get("weight")
+        if raw_weight is None:
+            raw_weight = item.get("percentage")
+        if not name or raw_weight is None:
+            continue
+        try:
+            weight_val = float(raw_weight)
+        except (TypeError, ValueError):
             continue
 
-        normalized_holdings.append(
-            {
-                "scheme_code": scheme_code,
-                "as_of_date": as_of,
-                "stock_isin": isin,
-                "stock_name": name,
-                "asset_class": item.get("asset_class") or "EQUITY",
-                "sector": item.get("sector"),
-                "market_cap": item.get("market_cap"),
-                "weight_pct": round(float(weight)* 100.0, 4),
-            }
-        )
+        isin = (item.get("isin") or item.get("stock_isin") or "").strip()
+        has_isin = bool(isin and isin != "-")
+        if not has_isin:
+            isin = _synthetic_isin(name)
+
+        parsed_rows.append((item, isin, name, has_isin, weight_val))
+
+    # Detect whether weights are fractions (sum <= 1.5) or already percentages
+    total_raw = sum(abs(r[4]) for r in parsed_rows)
+    scale = 100.0 if 0 < total_raw <= 1.5 else 1.0
+
+    normalized_holdings = [
+        {
+            "scheme_code": scheme_code,
+            "as_of_date": as_of,
+            "stock_isin": isin,
+            "stock_name": name,
+            "asset_class": _infer_asset_class(item, name, has_isin),
+            "sector": item.get("sector") or None,
+            "market_cap": item.get("market_cap") or None,
+            "weight_pct": round(weight_val * scale, 4),
+        }
+        for item, isin, name, has_isin, weight_val in parsed_rows
+    ]
 
     return {
         "scheme_code": scheme_code,
-        "aum_cr": float(payload["aum_cr"]) if payload.get("aum_cr") is not None else None,
-        "ber_pct": (
-            float(payload["expense_ratio"])
-            if payload.get("expense_ratio") is not None
-            else None
-        ),
+        "aum_cr": _extract_float(payload, ("aum_cr", "aum", "fund_size", "net_assets")),
+        "ber_pct": _extract_float(payload, ("expense_ratio", "ter", "ber_pct")),
         "holdings": normalized_holdings,
     }

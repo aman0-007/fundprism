@@ -106,20 +106,26 @@ def compute_monthly_heatmap(nav: pd.Series) -> list[dict[str, Any]]:
         for dt, val in monthly_ret.items()
     ]
 
-def compute_calendar_returns(nav: pd.Series) -> list[dict[str, float | int]]:
+def compute_calendar_returns(nav: pd.Series) -> list[dict[str, float | int | bool]]:
     """
-    Computes full calendar-year returns (e.g. 2014..2026) as percentages.
-    Uses the last available NAV of each year vs. the last available NAV of the prior year.
+    Computes calendar-year returns (e.g. 2014..2026) as percentages.
+    Flags the latest year with is_ytd=True if the latest NAV is before Dec 25.
     """
     if nav.empty or len(nav) < 2:
         return []
 
+    nav = nav.sort_index().dropna()
+    last_date = nav.index[-1]
     year_end = nav.resample("YE").last().dropna()
     if len(year_end) < 2:
         return []
 
     pct_changes = year_end.pct_change().dropna() * 100.0
     return [
-        {"year": int(dt.year), "return_pct": round(float(val), 2)}
+        {
+            "year": int(dt.year),
+            "return_pct": round(float(val), 2),
+            "is_ytd": (dt.year == last_date.year and (last_date.month < 12 or last_date.day < 25)),
+        }
         for dt, val in pct_changes.items()
     ]

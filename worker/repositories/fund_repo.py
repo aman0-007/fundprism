@@ -54,8 +54,8 @@ def upsert_funds(funds: list[dict[str, Any]]) -> int:
             "total_cost_pct": None,
             "tax_treatment": None,
             "riskometer": None,
-            "is_active": True,
             **f,
+            "is_active": f.get("is_active", True),
         }
         for f in funds
     ]

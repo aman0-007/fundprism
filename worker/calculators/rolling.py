@@ -5,41 +5,58 @@ import pandas as pd
 
 def compute_rolling_returns(nav: pd.Series, window_years: int = 3) -> dict[str, Any]:
     """
-    Computes rolling CAGR over overlapping windows (default 3Y).
-    Uses ~252 trading days per year.
+    Computes rolling CAGR (%) over exact calendar-date windows (1Y, 3Y, 5Y).
+    Handles market holidays and 365-day NAV publishers accurately.
     """
-    window_days = window_years * 252
-    if nav.empty or len(nav) <= window_days:
-        return {
-            "avg_rolling": None,
-            "min_rolling": None,
-            "max_rolling": None,
-            "series": [],
-        }
+    empty: dict[str, Any] = {
+        "avg_rolling": None,
+        "min_rolling": None,
+        "max_rolling": None,
+        "series": [],
+    }
+
+    if nav.empty:
+        return empty
 
     nav = nav.sort_index().dropna()
-    shifted = nav.shift(window_days)
-    rolling_cagr = (((nav / shifted) ** (1.0 / window_years)) - 1.0) * 100.0
-    rolling_cagr = rolling_cagr.dropna()
+    if len(nav) < 2 or (nav.index[-1] - nav.index[0]).days < int(window_years * 365):
+        return empty
 
-    if rolling_cagr.empty:
-        return {
-            "avg_rolling": None,
-            "min_rolling": None,
-            "max_rolling": None,
-            "series": [],
-        }
+    df = nav.rename("nav").reset_index()
+    df = df.rename(columns={df.columns[0]: "date"})
+    df["target_date"] = df["date"] - pd.DateOffset(years=window_years)
 
-    # Weekly downsample for chart rendering
-    weekly_rolling = rolling_cagr.resample("W-FRI").last().dropna()
+    lookup = df[["date", "nav"]].rename(columns={"date": "base_date", "nav": "base_nav"})
+    merged = pd.merge_asof(
+        df,
+        lookup,
+        left_on="target_date",
+        right_on="base_date",
+        direction="backward",
+        tolerance=pd.Timedelta(days=15),
+    ).dropna(subset=["base_nav"])
+
+    merged = merged[merged["base_nav"] > 0]
+    if merged.empty:
+        return empty
+
+    actual_years = (merged["date"] - merged["base_date"]).dt.days / 365.25
+    rolling_cagr = (((merged["nav"] / merged["base_nav"]) ** (1.0 / actual_years)) - 1.0) * 100.0
+    rolling_series = pd.Series(rolling_cagr.values, index=merged["date"]).dropna()
+
+    if rolling_series.empty:
+        return empty
+
+    # Weekly downsample for lightweight JSONB chart payloads
+    weekly_rolling = rolling_series.resample("W-FRI").last().dropna()
     series = [
         {"date": dt.strftime("%Y-%m-%d"), "rolling_cagr": round(float(val), 2)}
         for dt, val in weekly_rolling.items()
     ]
 
     return {
-        "avg_rolling": round(float(rolling_cagr.mean()), 4),
-        "min_rolling": round(float(rolling_cagr.min()), 4),
-        "max_rolling": round(float(rolling_cagr.max()), 4),
+        "avg_rolling": round(float(rolling_series.mean()), 4),
+        "min_rolling": round(float(rolling_series.min()), 4),
+        "max_rolling": round(float(rolling_series.max()), 4),
         "series": series,
     }

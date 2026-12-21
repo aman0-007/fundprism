@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-TRADING_DAYS = 252
+from calculators.risk import _infer_periods_per_year
 
 
 def compute_passive_metrics(
@@ -32,7 +32,8 @@ def compute_passive_metrics(
     rets = window.pct_change().dropna()
     active_diff = rets["fund"] - rets["bench"]
 
-    tracking_error = float(active_diff.std(ddof=1) * np.sqrt(TRADING_DAYS)) * 100.0
+    periods = _infer_periods_per_year(window.index)
+    tracking_error = float(active_diff.std(ddof=1) * np.sqrt(periods)) * 100.0
 
     fund_1y = (float(window["fund"].iloc[-1]) / float(window["fund"].iloc[0]) - 1.0) * 100.0
     bench_1y = (float(window["bench"].iloc[-1]) / float(window["bench"].iloc[0]) - 1.0) * 100.0
