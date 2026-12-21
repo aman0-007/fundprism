@@ -6,6 +6,11 @@ from app.schemas.screener import ScreenerFiltersResponse, ScreenerResponse, Sear
 
 router = APIRouter(prefix="/api/v1", tags=["Screener & Search"])
 
+_SORT_PATTERN = (
+    "^(ret_1y|ret_3y|ret_5y|std_dev_3y|alpha_3y|sharpe_3y|sortino_3y|"
+    "max_drawdown|upside_capture_3y|downside_capture_3y|aum_cr|ber_pct)$"
+)
+
 
 @router.get("/screener", response_model=ScreenerResponse)
 def screener(
@@ -14,12 +19,9 @@ def screener(
     plan_type: str = Query("DIRECT", pattern="^(DIRECT|REGULAR)$"),
     option_type: str = Query("GROWTH", pattern="^(GROWTH|IDCW)$"),
     only_with_metrics: bool = True,
-    sort_by: str = Query(
-        "ret_3y",
-        pattern="^(ret_1y|ret_3y|ret_5y|sharpe_3y|max_drawdown|aum_cr|ber_pct)$",
-    ),
+    sort_by: str = Query("ret_3y", pattern=_SORT_PATTERN),
     sort_dir: str = Query("desc", pattern="^(asc|desc)$"),
-    limit: int = Query(25, ge=1, le=100),
+    limit: int = Query(25, ge=1, le=250),
     offset: int = Query(0, ge=0),
 ) -> ScreenerResponse:
     cache_key = (

@@ -16,9 +16,16 @@ def _prev_month_end(ref: date | None = None) -> date:
 
 
 def _infer_asset_class(item: dict[str, Any], name: str, has_isin: bool) -> str:
-    raw = (item.get("asset_class") or item.get("instrument_type") or "").strip().upper()
+    raw = (
+        item.get("asset_type")
+        or item.get("asset_class")
+        or item.get("instrument_type")
+        or ""
+    ).strip().upper()
     if raw in {"EQUITY", "DEBT", "CASH", "OTHER"}:
         return raw
+    if raw in {"REIT", "INVIT", "GOLD", "COMMODITY"}:
+        return "OTHER"
     lower = f"{raw} {name}".lower()
     if any(k in lower for k in ("treps", "cash", "net receivable", "net current", "tri-party")):
         return "CASH"
@@ -33,9 +40,9 @@ def _synthetic_isin(name: str) -> str:
     return f"NONISIN_{digest}"
 
 
-def _extract_float(payload: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+def _extract_float(source: dict[str, Any], keys: tuple[str, ...]) -> float | None:
     for key in keys:
-        val = payload.get(key)
+        val = source.get(key)
         if val is not None and val != "":
             try:
                 return float(val)
@@ -74,9 +81,11 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
         logger.warning("Holdings fetch failed for scheme %d: %s", scheme_code, exc)
         return None
 
+    snapshot = payload.get("snapshot") if isinstance(payload.get("snapshot"), dict) else {}
     raw_holdings = payload.get("holdings") or []
     as_of_raw = (
-        payload.get("as_of_date")
+        snapshot.get("snapshot_date")
+        or payload.get("as_of_date")
         or payload.get("disclosure_date")
         or payload.get("portfolio_date")
     )
@@ -87,6 +96,7 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
     )
 
     parsed_rows: list[tuple[dict[str, Any], str, str, bool, float]] = []
+    skipped = 0
     for item in raw_holdings:
         name = (item.get("stock_name") or item.get("name") or "").strip()
         raw_weight = item.get("weight_pct")
@@ -95,10 +105,12 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
         if raw_weight is None:
             raw_weight = item.get("percentage")
         if not name or raw_weight is None:
+            skipped += 1
             continue
         try:
             weight_val = float(raw_weight)
         except (TypeError, ValueError):
+            skipped += 1
             continue
 
         isin = (item.get("isin") or item.get("stock_isin") or "").strip()
@@ -107,6 +119,9 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
             isin = _synthetic_isin(name)
 
         parsed_rows.append((item, isin, name, has_isin, weight_val))
+
+    if skipped:
+        logger.info("Scheme %d: skipped %d holdings without name or weight.", scheme_code, skipped)
 
     # Detect whether weights are fractions (sum <= 1.5) or already percentages
     total_raw = sum(abs(r[4]) for r in parsed_rows)
@@ -126,9 +141,14 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
         for item, isin, name, has_isin, weight_val in parsed_rows
     ]
 
+    ber_pct = _extract_float(snapshot, ("expense_ratio", "ter", "ber_pct"))
+    if ber_pct is None:
+        ber_pct = _extract_float(payload, ("expense_ratio", "ter", "ber_pct"))
+
+    # Keep aum_cr unset until snapshot.aum_crores unit (lakhs vs crores) is confirmed
     return {
         "scheme_code": scheme_code,
-        "aum_cr": _extract_float(payload, ("aum_cr", "aum", "fund_size", "net_assets")),
-        "ber_pct": _extract_float(payload, ("expense_ratio", "ter", "ber_pct")),
+        "aum_cr": None,
+        "ber_pct": ber_pct,
         "holdings": normalized_holdings,
     }

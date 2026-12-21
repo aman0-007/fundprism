@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.db import close_pool, init_pool
-from app.routes import funds, health, screener, tools
+from app.routes import benchmarks, funds, health, screener, tools
 
 
 @asynccontextmanager
@@ -31,6 +31,7 @@ app.add_middleware(
 )
 
 app.include_router(health.router)
+app.include_router(benchmarks.router)
 app.include_router(funds.router)
 app.include_router(screener.router)
 app.include_router(tools.router)

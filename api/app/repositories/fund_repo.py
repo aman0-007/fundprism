@@ -2,6 +2,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from app.core.db import get_connection
+from app.repositories.benchmark_repo import format_benchmark_meta
 
 
 def get_fund_detail(scheme_code: int) -> dict[str, Any] | None:
@@ -10,8 +11,11 @@ def get_fund_detail(scheme_code: int) -> dict[str, Any] | None:
             f.scheme_code, f.parent_fund_id, f.scheme_name, f.amc_name,
             f.category, f.plan_type, f.option_type, f.is_passive,
             f.aum_cr, f.ber_pct, f.total_cost_pct, f.tax_treatment, f.riskometer,
-            n.nav AS latest_nav, n.nav_date AS latest_nav_date
+            n.nav AS latest_nav, n.nav_date AS latest_nav_date,
+            b.benchmark_id AS b_id, b.name AS b_name,
+            b.code AS b_code, b.is_tri AS b_is_tri
         FROM funds f
+        LEFT JOIN benchmarks b ON f.benchmark_id = b.benchmark_id
         LEFT JOIN LATERAL (
             SELECT nav, nav_date
             FROM nav_history
@@ -33,10 +37,11 @@ def get_fund_detail(scheme_code: int) -> dict[str, Any] | None:
         WHERE scheme_code = %s;
     """
     variants_sql = """
-        SELECT scheme_code, scheme_name, plan_type, option_type
+        SELECT DISTINCT ON (plan_type, option_type)
+            scheme_code, scheme_name, plan_type, option_type
         FROM funds
         WHERE parent_fund_id = %s AND is_active = TRUE
-        ORDER BY plan_type ASC, option_type ASC;
+        ORDER BY plan_type ASC, option_type ASC, scheme_code ASC;
     """
 
     with get_connection() as conn, conn.cursor() as cur:
@@ -44,6 +49,24 @@ def get_fund_detail(scheme_code: int) -> dict[str, Any] | None:
         fund = cur.fetchone()
         if not fund:
             return None
+
+        b_id = fund.pop("b_id")
+        b_name = fund.pop("b_name")
+        b_code = fund.pop("b_code")
+        b_is_tri = fund.pop("b_is_tri")
+        fund["benchmark"] = (
+            format_benchmark_meta(
+                {
+                    "benchmark_id": b_id,
+                    "name": b_name,
+                    "code": b_code,
+                    "is_tri": b_is_tri,
+                }
+            )
+            if b_id is not None
+            else None
+        )
+        fund["source"] = "AMFI / MFapi.in"
 
         cur.execute(metrics_sql, (scheme_code,))
         fund["metrics"] = cur.fetchone()
@@ -54,25 +77,40 @@ def get_fund_detail(scheme_code: int) -> dict[str, Any] | None:
     return fund
 
 
-def get_fund_charts(scheme_code: int) -> dict[str, Any]:
-    sql = """
-        SELECT series_type, data
+def get_fund_charts(scheme_code: int) -> dict[str, Any] | None:
+    exists_sql = "SELECT 1 FROM funds WHERE scheme_code = %s;"
+    charts_sql = """
+        SELECT series_type, data, updated_at
         FROM fund_chart_series
         WHERE scheme_code = %s;
     """
     charts: dict[str, Any] = {
         "scheme_code": scheme_code,
+        "updated_at": None,
+        "source": "AMFI / MFapi.in",
         "drawdown": [],
+        "rolling_1y": [],
         "rolling_3y": [],
         "rolling_5y": [],
         "monthly_heatmap": [],
         "calendar_returns": [],
     }
+    max_updated_at = None
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute(sql, (scheme_code,))
+        cur.execute(exists_sql, (scheme_code,))
+        if not cur.fetchone():
+            return None
+
+        cur.execute(charts_sql, (scheme_code,))
         for row in cur.fetchall():
-            if row["series_type"] in charts:
-                charts[row["series_type"]] = row["data"]
+            series_type = row["series_type"]
+            if series_type in charts:
+                charts[series_type] = row["data"]
+            updated_at = row["updated_at"]
+            if updated_at and (max_updated_at is None or updated_at > max_updated_at):
+                max_updated_at = updated_at
+
+    charts["updated_at"] = max_updated_at
     return charts
 
 

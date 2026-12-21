@@ -1,7 +1,9 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel
+
+from app.schemas.benchmark import BenchmarkSummary
 
 
 class FundVariant(BaseModel):
@@ -53,6 +55,8 @@ class FundDetail(BaseModel):
     riskometer: str | None = None
     latest_nav: float | None = None
     latest_nav_date: date | None = None
+    benchmark: BenchmarkSummary | None = None
+    source: str = "AMFI / MFapi.in"
     metrics: FundMetrics | None = None
     variants: list[FundVariant] = []
 
@@ -65,12 +69,17 @@ class NavPoint(BaseModel):
 class FundNavResponse(BaseModel):
     scheme_code: int
     period: str
+    as_of_date: date | None = None
+    source: str = "AMFI / MFapi.in"
     points: list[NavPoint]
 
 
 class FundChartsResponse(BaseModel):
     scheme_code: int
+    updated_at: datetime | None = None
+    source: str = "AMFI / MFapi.in"
     drawdown: list[dict[str, Any]] = []
+    rolling_1y: list[dict[str, Any]] = []
     rolling_3y: list[dict[str, Any]] = []
     rolling_5y: list[dict[str, Any]] = []
     monthly_heatmap: list[dict[str, Any]] = []
@@ -85,3 +94,47 @@ class HoldingItem(BaseModel):
     sector: str | None = None
     market_cap: str | None = None
     weight_pct: float
+
+
+class VarMetrics(BaseModel):
+    var_95_daily_pct: float | None = None
+    cvar_95_daily_pct: float | None = None
+    var_99_daily_pct: float | None = None
+    cvar_99_daily_pct: float | None = None
+    var_95_monthly_pct: float | None = None
+    cvar_95_monthly_pct: float | None = None
+    var_99_monthly_pct: float | None = None
+    cvar_99_monthly_pct: float | None = None
+
+
+class DrawdownEpisode(BaseModel):
+    peak_date: date
+    trough_date: date
+    recovery_date: date | None = None
+    max_drawdown_pct: float
+    days_to_trough: int
+    days_to_recovery: int | None = None
+    total_days: int
+    recovered: bool
+
+
+class StressScenario(BaseModel):
+    name: str
+    start_date: date
+    end_date: date
+    available: bool
+    return_pct: float | None = None
+    max_drawdown_pct: float | None = None
+    recovery_date: date | None = None
+
+
+class FundAnalyticsResponse(BaseModel):
+    scheme_code: int
+    period: str
+    as_of_date: date | None = None
+    periods_per_year: int
+    source: str = "AMFI / MFapi.in"
+    var_metrics: VarMetrics
+    rolling_volatility_1y: list[dict[str, Any]] = []
+    drawdown_episodes: list[DrawdownEpisode] = []
+    stress_scenarios: list[StressScenario] = []

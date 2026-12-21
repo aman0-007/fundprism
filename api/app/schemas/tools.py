@@ -15,6 +15,9 @@ class OverlapStock(BaseModel):
 class OverlapResponse(BaseModel):
     scheme_a: int
     scheme_b: int
+    as_of_date_a: date | None = None
+    as_of_date_b: date | None = None
+    source: str = "RapidAPI / SEBI monthly disclosures"
     total_overlap_pct: float
     common_stocks_count: int
     common_stocks: list[OverlapStock]
@@ -31,8 +34,18 @@ class BacktestResponse(BaseModel):
     mode: str
     start_date: date
     end_date: date
+    as_of_date: date | None = None
+    source: str = "AMFI / MFapi.in"
     total_invested: float
     current_value: float
     absolute_return_pct: float
     xirr_pct: float | None = None
     series: list[BacktestPoint]
+
+
+class CorrelationResponse(BaseModel):
+    scheme_codes: list[int]
+    period: str
+    source: str = "AMFI / MFapi.in"
+    matrix: list[list[float | None]]
+    observations: list[list[int]]

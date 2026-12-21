@@ -10,7 +10,7 @@ from calculators import (
 from core import close_pool, get_logger, get_settings
 from core.cache import clear_api_cache
 from ingest import fetch_amfi_daily_navs
-from jobs.seed_benchmarks import BENCHMARK_PROXIES
+from jobs.seed_benchmarks import BENCHMARK_PROXIES, apply_benchmark_mappings
 from repositories import (
     get_active_funds,
     get_benchmark_series,
@@ -35,6 +35,9 @@ def run_nightly_pipeline() -> None:
     # 1. Fetch & upsert latest fund metadata + daily NAVs
     funds, incoming_navs = fetch_amfi_daily_navs()
     upsert_funds(funds)
+    mapped_new = apply_benchmark_mappings(only_unmapped=True)
+    if mapped_new:
+        logger.info("Benchmark mapping: %d newly mapped schemes.", mapped_new)
 
     # 2. Circuit breaker validation (±15% threshold)
     latest_known = get_latest_navs_map()
@@ -48,7 +51,7 @@ def run_nightly_pipeline() -> None:
 
     for _, ticker, proxy_code, _ in BENCHMARK_PROXIES:
         sync_benchmark_from_proxy_nav(ticker, proxy_code)
-        
+
     # 3. Pre-compute metrics & chart blobs for all active Growth funds
     active_funds = get_active_funds(option_type="GROWTH")
     benchmark_cache = {}
@@ -75,6 +78,7 @@ def run_nightly_pipeline() -> None:
 
             trailing = compute_trailing_returns(nav_series)
             dd = compute_drawdown(nav_series)
+            rolling_1y = compute_rolling_returns(nav_series, window_years=1)
             rolling_3y = compute_rolling_returns(nav_series, window_years=3)
             rolling_5y = compute_rolling_returns(nav_series, window_years=5)
             calendar_rets = compute_calendar_returns(nav_series)
@@ -100,6 +104,7 @@ def run_nightly_pipeline() -> None:
 
             upsert_fund_metrics(code, as_of_date, metrics_payload)
             upsert_chart_series(code, "drawdown", dd["series"])
+            upsert_chart_series(code, "rolling_1y", rolling_1y["series"])
             upsert_chart_series(code, "rolling_3y", rolling_3y["series"])
             upsert_chart_series(code, "rolling_5y", rolling_5y["series"])
             upsert_chart_series(code, "calendar_returns", calendar_rets)

@@ -1,3 +1,5 @@
+from datetime import date
+
 from pydantic import BaseModel
 
 
@@ -12,17 +14,26 @@ class ScreenerItem(BaseModel):
     is_passive: bool
     aum_cr: float | None = None
     ber_pct: float | None = None
+    as_of_date: date | None = None
     ret_1y: float | None = None
     ret_3y: float | None = None
     ret_5y: float | None = None
+    std_dev_3y: float | None = None
+    beta_3y: float | None = None
+    alpha_3y: float | None = None
     sharpe_3y: float | None = None
+    sortino_3y: float | None = None
+    r_squared_3y: float | None = None
     max_drawdown: float | None = None
+    upside_capture_3y: float | None = None
+    downside_capture_3y: float | None = None
 
 
 class ScreenerResponse(BaseModel):
     total: int
     limit: int
     offset: int
+    source: str = "AMFI / MFapi.in"
     items: list[ScreenerItem]
 
 
@@ -34,6 +45,7 @@ class SearchResultItem(BaseModel):
     category: str
     plan_type: str
     option_type: str
+
 
 class ScreenerFiltersResponse(BaseModel):
     categories: list[str]

@@ -6,8 +6,13 @@ _ALLOWED_SORT_COLUMNS = {
     "ret_1y": "m.ret_1y",
     "ret_3y": "m.ret_3y",
     "ret_5y": "m.ret_5y",
+    "std_dev_3y": "m.std_dev_3y",
+    "alpha_3y": "m.alpha_3y",
     "sharpe_3y": "m.sharpe_3y",
+    "sortino_3y": "m.sortino_3y",
     "max_drawdown": "m.max_drawdown",
+    "upside_capture_3y": "m.upside_capture_3y",
+    "downside_capture_3y": "m.downside_capture_3y",
     "aum_cr": "f.aum_cr",
     "ber_pct": "f.ber_pct",
 }
@@ -57,7 +62,10 @@ def query_screener(
             f.scheme_code, f.parent_fund_id, f.scheme_name, f.amc_name,
             f.category, f.plan_type, f.option_type, f.is_passive,
             f.aum_cr, f.ber_pct,
-            m.ret_1y, m.ret_3y, m.ret_5y, m.sharpe_3y, m.max_drawdown
+            m.as_of_date, m.ret_1y, m.ret_3y, m.ret_5y,
+            m.std_dev_3y, m.beta_3y, m.alpha_3y, m.sharpe_3y,
+            m.sortino_3y, m.r_squared_3y, m.max_drawdown,
+            m.upside_capture_3y, m.downside_capture_3y
         FROM funds f
         LEFT JOIN fund_metrics_latest m ON f.scheme_code = m.scheme_code
         WHERE {where_clause}
@@ -90,6 +98,7 @@ def search_funds(query: str, limit: int = 15) -> list[dict[str, Any]]:
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(sql, (pattern, pattern, limit))
         return list(cur.fetchall())
+
 
 def get_screener_filters() -> dict[str, list[str]]:
     cat_sql = """
