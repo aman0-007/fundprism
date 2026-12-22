@@ -149,6 +149,24 @@ def _style_size(cap_weights: dict[str, float]) -> str | None:
     return "SMALL"
 
 
+def style_weights(
+    equity: list[Holding], market_pe: float | None, market_pb: float | None
+) -> dict[str, float]:
+    """
+    Weight (% of NAV) per 9-box cell "SIZE|VALUE": each stock's size is its market-cap
+    class and its value class comes from its own P/E and P/B against the market (same rule
+    as the portfolio's ``style_value``). Stocks missing either are left out.
+    """
+    out: dict[str, float] = {}
+    for h in equity:
+        style = _style_value(h.pe, h.pb, market_pe, market_pb)
+        if h.market_cap not in _SIZE_SCORE or style is None:
+            continue
+        key = f"{h.market_cap}|{style}"
+        out[key] = _pct(out.get(key, 0.0) + h.weight_pct)
+    return out
+
+
 def estimate_turnover(current: dict[str, float], previous: dict[str, float] | None) -> float | None:
     """
     One-way monthly turnover estimate (%) from weight changes of non-cash holdings:
@@ -245,5 +263,6 @@ def compute_portfolio_stats(
                 "pe": _pct(100.0 * pe_cov / equity_total) if equity_total else None,
                 "pb": _pct(100.0 * pb_cov / equity_total) if equity_total else None,
             },
+            "style": style_weights(equity, market_pe, market_pb),
         },
     )

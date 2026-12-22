@@ -28,6 +28,20 @@ def _full_windows(rets: pd.Series | pd.DataFrame, years: int, periods: int) -> p
     return (obs >= _MIN_FILL_RATIO * periods * years) & started
 
 
+def compute_rolling_volatility(nav: pd.Series, window_years: int) -> list[dict[str, Any]]:
+    """Rolling annualized volatility of daily returns (%), weekly points, full windows only."""
+    nav = nav.sort_index().dropna()
+    rets = nav.pct_change().dropna()
+    if len(rets) < 30:
+        return []
+    periods = _infer_periods_per_year(nav.index)
+    window = f"{int(round(365.25 * window_years))}D"
+    vol = (rets.rolling(window).std(ddof=1) * np.sqrt(periods) * 100.0).where(
+        _full_windows(rets, window_years, periods)
+    )
+    return _weekly_points(vol, "value")
+
+
 def compute_rolling_risk(
     fund_nav: pd.Series,
     benchmark_nav: pd.Series | None,
@@ -39,6 +53,7 @@ def compute_rolling_risk(
     Rolling risk-adjusted series, sampled weekly (last trading day of each week):
 
     - ``rolling_sharpe_3y``           (ratio)
+    - ``rolling_volatility_3y``       (% p.a.)
     - ``rolling_alpha_3y``            (% p.a., Jensen's alpha vs benchmark)
     - ``rolling_beta_3y``             (ratio)
     - ``rolling_tracking_error_1y``   (% p.a.)
@@ -47,6 +62,7 @@ def compute_rolling_risk(
     """
     result: dict[str, list[dict[str, Any]]] = {
         "rolling_sharpe_3y": [],
+        "rolling_volatility_3y": [],
         "rolling_alpha_3y": [],
         "rolling_beta_3y": [],
         "rolling_tracking_error_1y": [],
@@ -70,6 +86,8 @@ def compute_rolling_risk(
         _full_windows(fund_ret, window_years, periods) & (std_ann >= MIN_VOLATILITY)
     )
     result["rolling_sharpe_3y"] = _weekly_points(sharpe, "value")
+    full = _full_windows(fund_ret, window_years, periods)
+    result["rolling_volatility_3y"] = _weekly_points((std_ann * 100.0).where(full), "value")
 
     if benchmark_nav is None or benchmark_nav.empty:
         return result

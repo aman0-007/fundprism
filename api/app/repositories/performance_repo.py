@@ -4,8 +4,10 @@ from app.repositories.common import fetch_all, fetch_one
 
 PEER_METRIC_COLUMNS = (
     "ret_1y", "ret_3y", "ret_5y", "std_dev_3y", "sharpe_3y", "sortino_3y", "alpha_3y",
-    "beta_3y", "upside_capture_3y", "downside_capture_3y", "max_drawdown",
+    "beta_3y", "upside_capture_3y", "downside_capture_3y", "max_drawdown", "max_drawdown_3y",
 )
+# Columns with a category median in /peers.
+PEER_MEDIAN_COLUMNS = (*PEER_METRIC_COLUMNS, "ter_pct")
 
 
 def get_fund_context(scheme_code: int) -> dict[str, Any] | None:
@@ -68,6 +70,7 @@ def get_category_peer_metrics(sebi_category: str, plan_type: str) -> list[dict[s
     return fetch_all(
         f"""
         SELECT f.scheme_code, f.scheme_name, f.amc_name, f.aum_cr, m.as_of_date, {cols},
+               f.total_cost_pct AS ter_pct,
                ROW_NUMBER() OVER (ORDER BY m.ret_3y DESC NULLS LAST, f.scheme_code) AS rn
         FROM funds f
         JOIN fund_metrics_latest m ON m.scheme_code = f.scheme_code

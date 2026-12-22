@@ -9,6 +9,9 @@ class FactsPoint(BaseModel):
     as_of_date: date
     aum_cr: float | None = Field(None, description="INR crore")
     ter_pct: float | None = None
+    category_median_ter_pct: float | None = Field(
+        None, description="Median TER of the category's Growth plans (same plan type), %"
+    )
     net_flow_cr: float | None = Field(None, description="Reported net flow, INR crore")
     gross_inflow_cr: float | None = None
     gross_outflow_cr: float | None = None
@@ -75,6 +78,12 @@ class ManagerItem(BaseModel):
     end_date: date | None = None
     tenure_years: float
     is_current: bool
+    fund_return_since_start_pct: float | None = Field(
+        None, description="This plan's return since the manager started (CAGR if over 1 year)"
+    )
+    benchmark_return_since_start_pct: float | None = Field(
+        None, description="Benchmark return over the same dates (CAGR if over 1 year)"
+    )
 
 
 class ManagedFund(BaseModel):

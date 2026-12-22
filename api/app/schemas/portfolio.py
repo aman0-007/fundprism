@@ -36,6 +36,12 @@ class DebtMetrics(BaseModel):
     macaulay_duration_yrs: float | None = None
     avg_maturity_yrs: float | None = None
     source: str | None = Field(None, description="FACTSHEET or HOLDINGS (weighted from holdings)")
+    benchmark_modified_duration_yrs: float | None = Field(
+        None, description="Null until bond index constituents (with yields) are loaded"
+    )
+    benchmark_ytm_pct: float | None = Field(
+        None, description="Null until bond index constituents (with yields) are loaded"
+    )
 
 
 class Valuation(BaseModel):
@@ -45,12 +51,31 @@ class Valuation(BaseModel):
     benchmark_pb: float | None = None
     source: str | None = None
     coverage_pct: dict[str, float | None] = {}
+    category_median_pe: float | None = Field(
+        None, description="Median portfolio P/E of the category's funds that have one"
+    )
+    category_median_pb: float | None = Field(
+        None, description="Median portfolio P/B of the category's funds that have one"
+    )
+
+
+class StyleCell(BaseModel):
+    style_size: str = Field(description="LARGE / MID / SMALL")
+    style_value: str = Field(description="VALUE / BLEND / GROWTH")
+    fund_weight_pct: float = Field(description="% of the fund's equity")
+    benchmark_weight_pct: float | None = Field(None, description="% of the benchmark")
 
 
 class StyleBox(BaseModel):
     style_size: str | None = Field(None, description="LARGE / MID / SMALL")
     style_value: str | None = Field(
         None, description="VALUE / BLEND / GROWTH vs market valuation"
+    )
+    weights: list[StyleCell] = Field(
+        default_factory=list,
+        description="9 cells (equity only). Each stock is classed by its market-cap class and "
+                    "its own P/E and P/B against the market; cells add up to 100 when every "
+                    "holding is classified. Empty without valuation data.",
     )
 
 
@@ -68,11 +93,21 @@ class PortfolioResponse(BaseModel):
     top10_pct: float | None = None
     asset_allocation: AssetAllocation
     market_cap: MarketCapSplit
+    benchmark_market_cap: MarketCapSplit | None = Field(
+        None, description="Same split for the benchmark constituents"
+    )
+    active_share_pct: float | None = Field(
+        None,
+        description="Half the sum of absolute weight differences against the benchmark "
+                    "(equity holdings rescaled to 100), %",
+    )
     sectors: list[SectorWeight] = []
     sector_coverage_pct: float | None = None
     benchmark_sector_as_of: date | None = None
     credit_ratings: list[WeightItem] = []
     maturity_profile: list[WeightItem] = []
+    benchmark_credit_ratings: list[WeightItem] = []
+    benchmark_maturity_profile: list[WeightItem] = []
     issuers: list[WeightItem] = []
     debt_metrics: DebtMetrics
     valuation: Valuation
@@ -96,6 +131,9 @@ class PortfolioHistoryPoint(BaseModel):
     small_cap_pct: float | None = None
     style_size: str | None = None
     style_value: str | None = None
+    value_pct: float | None = Field(None, description="% of equity in VALUE stocks")
+    blend_pct: float | None = Field(None, description="% of equity in BLEND stocks")
+    growth_pct: float | None = Field(None, description="% of equity in GROWTH stocks")
     portfolio_pe: float | None = None
     portfolio_pb: float | None = None
     ytm_pct: float | None = None
@@ -144,13 +182,18 @@ class AttributionResponse(BaseModel):
     )
 
 
+class FactorBeta(BaseModel):
+    beta: float | None = None
+    t_stat: float | None = None
+
+
 class FactorExposurePoint(BaseModel):
     as_of_date: date
     window_months: int
     n_observations: int
     alpha_annual_pct: float | None = None
-    r_squared: float | None = None
-    exposures: dict[str, dict[str, float | None]] = Field(
+    r_squared: float | None = Field(None, description="Share of variance explained, 0 to 100")
+    exposures: dict[str, FactorBeta] = Field(
         default_factory=dict, description="{factor: {beta, t_stat}}"
     )
 

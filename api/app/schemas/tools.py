@@ -19,6 +19,8 @@ class OverlapResponse(BaseModel):
     as_of_date_b: date | None = None
     source: str = "RapidAPI / SEBI monthly disclosures"
     total_overlap_pct: float
+    holdings_count_a: int = Field(description="Holdings of fund A that were compared")
+    holdings_count_b: int = Field(description="Holdings of fund B that were compared")
     common_stocks_count: int
     common_stocks: list[OverlapStock]
 

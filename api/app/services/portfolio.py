@@ -4,6 +4,12 @@ from datetime import date
 from typing import Any
 
 from app.repositories import fund_repo, performance_repo, portfolio_repo
+from app.services.bonds import (
+    holding_modified_duration,
+    is_sovereign,
+    maturity_bucket,
+    rating_bucket,
+)
 
 _TOP_ISSUERS = 15
 
@@ -43,6 +49,34 @@ def _sectors(
     return out
 
 
+def build_holdings(scheme_code: int, as_of: date | None = None) -> list[dict[str, Any]]:
+    """Holdings of the scheme's portfolio with benchmark weights and modified duration."""
+    portfolio_code = portfolio_repo.resolve_portfolio_scheme(scheme_code)
+    if portfolio_code is None:
+        return []
+    bench_id = (performance_repo.get_fund_context(scheme_code) or {}).get("benchmark_id")
+    out = []
+    for r in fund_repo.get_latest_holdings(portfolio_code, as_of, bench_id):
+        weight = float(r["weight_pct"])
+        bench_w = None
+        if r["bench_loaded"] and r["asset_class"] == "EQUITY":
+            bench_w = float(r["bench_weight_pct"] or 0.0)
+        out.append({
+            **r,
+            "benchmark_weight_pct": _round(bench_w),
+            "active_weight_pct": _round(weight - bench_w) if bench_w is not None else None,
+            "modified_duration_yrs": holding_modified_duration(
+                r["isin"], _float(r["coupon_pct"]), r["maturity_date"], _float(r["ytm_pct"]),
+                r["as_of_date"],
+            ),
+        })
+    return out
+
+
+def _float(value: Any) -> float | None:
+    return float(value) if value is not None else None
+
+
 def _facts_schemes(scheme_code: int, portfolio_code: int) -> list[int]:
     return [scheme_code] if scheme_code == portfolio_code else [scheme_code, portfolio_code]
 
@@ -69,6 +103,10 @@ def build_portfolio(scheme_code: int, as_of: date | None = None) -> dict[str, An
         bench_val = portfolio_repo.get_benchmark_valuation(bench_id, snapshot) or {}
 
     cap = breakdowns.get("market_cap") or {}
+    constituents = (
+        portfolio_repo.get_benchmark_constituent_details(bench_id, snapshot) if bench_id else []
+    )
+    category_val = portfolio_repo.get_category_median_valuation(scheme_code) or {}
     factsheet_debt = any(
         facts.get(k) is not None for k in ("ytm_pct", "modified_duration_yrs", "avg_maturity_yrs")
     )
@@ -91,11 +129,16 @@ def build_portfolio(scheme_code: int, as_of: date | None = None) -> dict[str, An
             "small_cap_pct": stats["small_cap_pct"],
             "unclassified_pct": cap.get("UNCLASSIFIED"),
         },
+        "benchmark_market_cap": _benchmark_market_cap(constituents),
+        "active_share_pct": _active_share(
+            portfolio_repo.get_equity_weights(portfolio_code, snapshot), constituents
+        ),
         "sectors": _sectors(breakdowns.get("sector") or {}, bench_sectors["weights"]),
         "sector_coverage_pct": stats["sector_coverage_pct"],
         "benchmark_sector_as_of": bench_sectors["as_of_date"],
         "credit_ratings": _weights(breakdowns.get("credit_rating")),
         "maturity_profile": _weights(breakdowns.get("maturity")),
+        **_benchmark_debt_profile(constituents, snapshot),
         "issuers": _weights(breakdowns.get("issuer"), _TOP_ISSUERS),
         "debt_metrics": {
             "ytm_pct": facts.get("ytm_pct") if factsheet_debt else stats["ytm_pct"],
@@ -107,6 +150,9 @@ def build_portfolio(scheme_code: int, as_of: date | None = None) -> dict[str, An
             "source": "FACTSHEET" if factsheet_debt else (
                 "HOLDINGS" if stats["ytm_pct"] or stats["avg_maturity_yrs"] else None
             ),
+            # Bond index constituents carry no yields yet: nothing to compute from.
+            "benchmark_modified_duration_yrs": None,
+            "benchmark_ytm_pct": None,
         },
         "valuation": {
             "portfolio_pe": facts["portfolio_pe"] if factsheet_val else stats["portfolio_pe"],
@@ -117,10 +163,104 @@ def build_portfolio(scheme_code: int, as_of: date | None = None) -> dict[str, An
                 "HOLDINGS" if stats["portfolio_pe"] else None
             ),
             "coverage_pct": breakdowns.get("valuation_coverage_pct") or {},
+            "category_median_pe": _round(category_val.get("pe")),
+            "category_median_pb": _round(category_val.get("pb")),
         },
-        "style_box": {"style_size": stats["style_size"], "style_value": stats["style_value"]},
+        "style_box": {
+            "style_size": stats["style_size"],
+            "style_value": stats["style_value"],
+            "weights": _style_cells(breakdowns, stats["equity_pct"]),
+        },
         "turnover_est_monthly_pct": stats["turnover_est_pct"],
         "turnover_reported_pct": facts.get("turnover_pct"),
+    }
+
+
+_SIZES = ("LARGE", "MID", "SMALL")
+_STYLES = ("VALUE", "BLEND", "GROWTH")
+
+
+def _style_cells(breakdowns: dict[str, Any], equity_pct: Any) -> list[dict[str, Any]]:
+    """9-box weights: fund cells as % of its equity, benchmark cells as % of the index."""
+    fund = breakdowns.get("style") or {}
+    bench = breakdowns.get("benchmark_style") or {}
+    equity = float(equity_pct or 0.0)
+    if not fund or equity <= 0:
+        return []
+    return [
+        {
+            "style_size": size,
+            "style_value": style,
+            "fund_weight_pct": round(100.0 * fund.get(f"{size}|{style}", 0.0) / equity, 4),
+            "benchmark_weight_pct": (
+                round(bench.get(f"{size}|{style}", 0.0), 4) if bench else None
+            ),
+        }
+        for size in _SIZES
+        for style in _STYLES
+    ]
+
+
+def style_mix(breakdowns: dict[str, Any] | None, equity_pct: Any) -> dict[str, float | None]:
+    """VALUE / BLEND / GROWTH shares of the equity sleeve (null without style data)."""
+    fund = (breakdowns or {}).get("style") or {}
+    equity = float(equity_pct or 0.0)
+    if not fund or equity <= 0:
+        return {"value_pct": None, "blend_pct": None, "growth_pct": None}
+    return {
+        f"{style.lower()}_pct": round(
+            100.0 * sum(w for k, w in fund.items() if k.endswith(f"|{style}")) / equity, 4
+        )
+        for style in _STYLES
+    }
+
+
+def _active_share(fund: dict[str, float], constituents: list[dict[str, Any]]) -> float | None:
+    """0.5 x sum |w_fund - w_bench| with the fund's equity and the index both scaled to 100."""
+    bench = {c["isin"]: float(c["weight_pct"]) for c in constituents}
+    fund_total, bench_total = sum(fund.values()), sum(bench.values())
+    if fund_total <= 0 or bench_total <= 0:
+        return None
+    keys = fund.keys() | bench.keys()
+    diff = sum(abs(100.0 * fund.get(k, 0.0) / fund_total - 100.0 * bench.get(k, 0.0) / bench_total)
+               for k in keys)
+    return round(0.5 * diff, 2)
+
+
+def _benchmark_market_cap(constituents: list[dict[str, Any]]) -> dict[str, Any] | None:
+    total = sum(float(c["weight_pct"]) for c in constituents)
+    if total <= 0:
+        return None
+    split = {"LARGE": 0.0, "MID": 0.0, "SMALL": 0.0, UNCLASSIFIED: 0.0}
+    for c in constituents:
+        key = c["market_cap_class"] if c["market_cap_class"] in split else UNCLASSIFIED
+        split[key] += float(c["weight_pct"])
+    return {
+        "large_cap_pct": round(100.0 * split["LARGE"] / total, 4),
+        "mid_cap_pct": round(100.0 * split["MID"] / total, 4),
+        "small_cap_pct": round(100.0 * split["SMALL"] / total, 4),
+        "unclassified_pct": round(100.0 * split[UNCLASSIFIED] / total, 4),
+    }
+
+
+def _benchmark_debt_profile(
+    constituents: list[dict[str, Any]], as_of: date
+) -> dict[str, list[dict[str, Any]]]:
+    """Rating and maturity split of a bond index's constituents (% of the index)."""
+    debt = [c for c in constituents
+            if is_sovereign(c["isin"]) or c["credit_rating"] or c["maturity_date"]]
+    total = sum(float(c["weight_pct"]) for c in constituents)
+    ratings: dict[str, float] = {}
+    maturities: dict[str, float] = {}
+    for c in debt:
+        w = 100.0 * float(c["weight_pct"]) / total
+        r = rating_bucket(c["credit_rating"], c["isin"])
+        ratings[r] = ratings.get(r, 0.0) + w
+        m = maturity_bucket(as_of, c["maturity_date"])
+        maturities[m] = maturities.get(m, 0.0) + w
+    return {
+        "benchmark_credit_ratings": _weights({k: round(v, 4) for k, v in ratings.items()}),
+        "benchmark_maturity_profile": _weights({k: round(v, 4) for k, v in maturities.items()}),
     }
 
 
@@ -141,7 +281,8 @@ def build_portfolio_history(scheme_code: int) -> dict[str, Any]:
         f = facts_by_month.get((s["as_of_date"].year, s["as_of_date"].month), {})
         points.append(
             {
-                **{k: v for k, v in s.items() if k != "turnover_est_pct"},
+                **{k: v for k, v in s.items() if k not in ("turnover_est_pct", "breakdowns")},
+                **style_mix(s["breakdowns"], s["equity_pct"]),
                 "turnover_est_monthly_pct": s["turnover_est_pct"],
                 "turnover_reported_pct": f.get("turnover_pct"),
                 "modified_duration_yrs": f.get("modified_duration_yrs"),

@@ -1,4 +1,19 @@
 -- Reverts 0006 (drops only objects created by 0006)
+ALTER TABLE fund_metrics_history
+    DROP COLUMN IF EXISTS downside_capture_max,
+    DROP COLUMN IF EXISTS upside_capture_max,
+    DROP COLUMN IF EXISTS max_drawdown_3y,
+    DROP COLUMN IF EXISTS ret_10y,
+    DROP COLUMN IF EXISTS ret_7y,
+    DROP COLUMN IF EXISTS ret_2y;
+ALTER TABLE fund_metrics_latest
+    DROP COLUMN IF EXISTS downside_capture_max,
+    DROP COLUMN IF EXISTS upside_capture_max,
+    DROP COLUMN IF EXISTS max_drawdown_3y,
+    DROP COLUMN IF EXISTS ret_10y,
+    DROP COLUMN IF EXISTS ret_7y,
+    DROP COLUMN IF EXISTS ret_2y;
+
 DROP TABLE IF EXISTS industry_aum_quarterly;
 DROP INDEX IF EXISTS idx_fund_period_ranks_category;
 DROP TABLE IF EXISTS fund_period_ranks;

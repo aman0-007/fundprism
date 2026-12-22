@@ -45,7 +45,7 @@ def get_portfolio_stats_history(scheme_code: int) -> list[dict[str, Any]]:
         SELECT as_of_date, n_equity_holdings, weight_sum_pct, equity_pct, debt_pct, cash_pct,
                other_pct, top10_pct, large_cap_pct, mid_cap_pct, small_cap_pct, ytm_pct,
                avg_maturity_yrs, portfolio_pe, portfolio_pb, style_size, style_value,
-               turnover_est_pct, is_complete
+               turnover_est_pct, is_complete, breakdowns
         FROM fund_portfolio_stats WHERE scheme_code = %s ORDER BY as_of_date;
         """,
         (scheme_code,),
@@ -161,4 +161,54 @@ def get_factor_exposures(scheme_code: int, limit: int) -> list[dict[str, Any]]:
         ORDER BY as_of_date DESC LIMIT %s;
         """,
         (scheme_code, limit),
+    )
+
+
+def get_category_median_valuation(scheme_code: int) -> dict[str, Any] | None:
+    """Median portfolio P/E and P/B (latest snapshot per fund) of the scheme's category."""
+    return fetch_one(
+        """
+        WITH latest AS (
+            SELECT DISTINCT ON (s.scheme_code) s.portfolio_pe, s.portfolio_pb
+            FROM funds f
+            JOIN funds g ON g.sebi_category = f.sebi_category
+            JOIN fund_portfolio_stats s ON s.scheme_code = g.scheme_code
+            WHERE f.scheme_code = %s
+            ORDER BY s.scheme_code, s.as_of_date DESC
+        )
+        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY portfolio_pe) AS pe,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY portfolio_pb) AS pb
+        FROM latest;
+        """,
+        (scheme_code,),
+    )
+
+
+def get_equity_weights(scheme_code: int, as_of: date) -> dict[str, float]:
+    """{isin: weight_pct} of the equity securities of one snapshot."""
+    rows = fetch_all(
+        """
+        SELECT stock_isin, weight_pct FROM fund_holdings
+        WHERE scheme_code = %s AND as_of_date = %s AND asset_class = 'EQUITY'
+          AND stock_isin NOT LIKE 'NONISIN_%%';
+        """,
+        (scheme_code, as_of),
+    )
+    return {r["stock_isin"]: float(r["weight_pct"]) for r in rows}
+
+
+def get_benchmark_constituent_details(benchmark_id: int, as_of: date) -> list[dict[str, Any]]:
+    """Latest constituent snapshot on/before ``as_of`` with security-master attributes."""
+    return fetch_all(
+        """
+        SELECT c.isin, c.weight_pct, m.market_cap_class, m.credit_rating, m.maturity_date
+        FROM benchmark_constituents c
+        LEFT JOIN security_master m ON m.isin = c.isin
+        WHERE c.benchmark_id = %(bid)s
+          AND c.as_of_date = (
+              SELECT MAX(as_of_date) FROM benchmark_constituents
+              WHERE benchmark_id = %(bid)s AND as_of_date <= %(as_of)s
+          );
+        """,
+        {"bid": benchmark_id, "as_of": as_of},
     )

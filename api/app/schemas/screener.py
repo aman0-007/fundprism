@@ -14,10 +14,17 @@ class ScreenerItem(BaseModel):
     is_passive: bool
     aum_cr: float | None = None
     ber_pct: float | None = None
+    ter_pct: float | None = Field(None, description="Total expense ratio, % (AMFI)")
     as_of_date: date | None = None
+    ret_1m: float | None = None
+    ret_3m: float | None = None
+    ret_6m: float | None = None
     ret_1y: float | None = None
+    ret_2y: float | None = None
     ret_3y: float | None = None
     ret_5y: float | None = None
+    ret_7y: float | None = None
+    ret_10y: float | None = None
     std_dev_3y: float | None = None
     beta_3y: float | None = None
     alpha_3y: float | None = None
@@ -25,6 +32,7 @@ class ScreenerItem(BaseModel):
     sortino_3y: float | None = None
     r_squared_3y: float | None = None
     max_drawdown: float | None = None
+    max_drawdown_3y: float | None = None
     upside_capture_3y: float | None = None
     downside_capture_3y: float | None = None
     sebi_category: str | None = None

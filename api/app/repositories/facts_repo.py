@@ -203,3 +203,25 @@ def get_amc_average_ter(amc_name: str) -> dict[str, Any] | None:
         """,
         (amc_name,),
     )
+
+
+def get_category_median_ter(scheme_code: int) -> dict[tuple[int, int], float]:
+    """
+    {(year, month): median TER} of active Growth plans in the scheme's category and plan
+    type, from the monthly TER history.
+    """
+    rows = fetch_all(
+        """
+        SELECT EXTRACT(YEAR FROM x.as_of_date)::int AS y,
+               EXTRACT(MONTH FROM x.as_of_date)::int AS m,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY x.ter_pct) AS median_ter
+        FROM funds f
+        JOIN funds g ON g.sebi_category = f.sebi_category AND g.plan_type = f.plan_type
+                    AND g.option_type = 'GROWTH' AND g.is_active = TRUE
+        JOIN fund_facts_monthly x ON x.scheme_code = g.scheme_code AND x.ter_pct IS NOT NULL
+        WHERE f.scheme_code = %s
+        GROUP BY 1, 2;
+        """,
+        (scheme_code,),
+    )
+    return {(r["y"], r["m"]): round(float(r["median_ter"]), 4) for r in rows}

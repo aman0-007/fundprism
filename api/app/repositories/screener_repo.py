@@ -3,9 +3,17 @@ from typing import Any
 from app.core.db import get_connection
 
 _ALLOWED_SORT_COLUMNS = {
+    "ret_1m": "m.ret_1m",
+    "ret_3m": "m.ret_3m",
+    "ret_6m": "m.ret_6m",
     "ret_1y": "m.ret_1y",
+    "ret_2y": "m.ret_2y",
     "ret_3y": "m.ret_3y",
     "ret_5y": "m.ret_5y",
+    "ret_7y": "m.ret_7y",
+    "ret_10y": "m.ret_10y",
+    "ter_pct": "f.total_cost_pct",
+    "max_drawdown_3y": "m.max_drawdown_3y",
     "std_dev_3y": "m.std_dev_3y",
     "alpha_3y": "m.alpha_3y",
     "sharpe_3y": "m.sharpe_3y",
@@ -70,10 +78,11 @@ def query_screener(
         SELECT
             f.scheme_code, f.parent_fund_id, f.scheme_name, f.amc_name,
             f.category, f.plan_type, f.option_type, f.is_passive,
-            f.aum_cr, f.ber_pct, f.sebi_category,
-            m.as_of_date, m.ret_1y, m.ret_3y, m.ret_5y,
+            f.aum_cr, f.ber_pct, f.total_cost_pct AS ter_pct, f.sebi_category,
+            m.as_of_date, m.ret_1m, m.ret_3m, m.ret_6m, m.ret_1y, m.ret_2y, m.ret_3y,
+            m.ret_5y, m.ret_7y, m.ret_10y,
             m.std_dev_3y, m.beta_3y, m.alpha_3y, m.sharpe_3y,
-            m.sortino_3y, m.r_squared_3y, m.max_drawdown,
+            m.sortino_3y, m.r_squared_3y, m.max_drawdown, m.max_drawdown_3y,
             m.upside_capture_3y, m.downside_capture_3y,
             m.treynor_3y, m.information_ratio_3y, m.tracking_error_3y
         FROM funds f

@@ -7,9 +7,10 @@ from app.schemas.screener import ScreenerFiltersResponse, ScreenerResponse, Sear
 router = APIRouter(prefix="/api/v1", tags=["Screener & Search"])
 
 _SORT_PATTERN = (
-    "^(ret_1y|ret_3y|ret_5y|std_dev_3y|alpha_3y|sharpe_3y|sortino_3y|"
-    "max_drawdown|upside_capture_3y|downside_capture_3y|aum_cr|ber_pct|"
-    "treynor_3y|information_ratio_3y|tracking_error_3y|beta_3y|r_squared_3y)$"
+    "^(ret_1m|ret_3m|ret_6m|ret_1y|ret_2y|ret_3y|ret_5y|ret_7y|ret_10y|std_dev_3y|alpha_3y|"
+    "sharpe_3y|sortino_3y|max_drawdown|max_drawdown_3y|upside_capture_3y|downside_capture_3y|"
+    "aum_cr|ber_pct|ter_pct|treynor_3y|information_ratio_3y|tracking_error_3y|beta_3y|"
+    "r_squared_3y)$"
 )
 
 

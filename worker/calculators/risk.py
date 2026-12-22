@@ -60,6 +60,23 @@ def _monthly_geometric_capture(
     return _capture(m_ret["bench"] > 0), _capture(m_ret["bench"] < 0)
 
 
+def compute_capture_ratios_max(
+    fund_nav: pd.Series, benchmark_nav: pd.Series | None
+) -> dict[str, float | None]:
+    """Monthly geometric upside / downside capture (%) over the full common history."""
+    empty = {"upside_capture_max": None, "downside_capture_max": None}
+    if benchmark_nav is None or benchmark_nav.empty or fund_nav.empty:
+        return empty
+    aligned = pd.concat(
+        [fund_nav.sort_index().rename("fund"), benchmark_nav.sort_index().rename("bench")],
+        axis=1, join="inner",
+    ).dropna()
+    if len(aligned) < 2:
+        return empty
+    up, down = _monthly_geometric_capture(aligned["fund"], aligned["bench"])
+    return {"upside_capture_max": up, "downside_capture_max": down}
+
+
 # Annualised volatility (fraction) / |beta| below which a ratio is undefined: a constant or
 # near-constant NAV would otherwise produce ratios of +-1e5 from floating-point noise.
 MIN_VOLATILITY = 1e-5

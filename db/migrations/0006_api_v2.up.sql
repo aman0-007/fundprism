@@ -2,6 +2,7 @@
 --   * tax treatments for overseas fund-of-funds and listed gold / silver / overseas ETFs
 --   * fund_period_ranks: category returns table (1M ... 10Y), refreshed nightly
 --   * industry_aum_quarterly: AMFI AAUM and estimated flows per category and AMC
+--   * new trailing metrics (2Y / 7Y / 10Y returns, 3Y max drawdown, full-history capture)
 
 -- Tax: OVERSEAS_FOF (long term after 24 months) and LISTED_NON_EQUITY (gold, silver and
 -- overseas ETFs: long term after 12 months). Both at 12.5 % long term, slab rate otherwise.
@@ -50,3 +51,19 @@ CREATE TABLE IF NOT EXISTS industry_aum_quarterly (
     calculated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (period_end, sebi_category, amc_name)
 );
+
+-- New trailing metrics (latest row and month-end snapshots).
+ALTER TABLE fund_metrics_latest
+    ADD COLUMN IF NOT EXISTS ret_2y NUMERIC(8, 4),
+    ADD COLUMN IF NOT EXISTS ret_7y NUMERIC(8, 4),
+    ADD COLUMN IF NOT EXISTS ret_10y NUMERIC(8, 4),
+    ADD COLUMN IF NOT EXISTS max_drawdown_3y NUMERIC(8, 4),
+    ADD COLUMN IF NOT EXISTS upside_capture_max NUMERIC(10, 4),
+    ADD COLUMN IF NOT EXISTS downside_capture_max NUMERIC(10, 4);
+ALTER TABLE fund_metrics_history
+    ADD COLUMN IF NOT EXISTS ret_2y NUMERIC(8, 4),
+    ADD COLUMN IF NOT EXISTS ret_7y NUMERIC(8, 4),
+    ADD COLUMN IF NOT EXISTS ret_10y NUMERIC(8, 4),
+    ADD COLUMN IF NOT EXISTS max_drawdown_3y NUMERIC(8, 4),
+    ADD COLUMN IF NOT EXISTS upside_capture_max NUMERIC(10, 4),
+    ADD COLUMN IF NOT EXISTS downside_capture_max NUMERIC(10, 4);

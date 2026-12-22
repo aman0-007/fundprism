@@ -1,8 +1,9 @@
 from datetime import date
 
-from calculators.portfolio import compute_portfolio_stats
+from calculators.portfolio import compute_portfolio_stats, style_weights
 from core.logging import get_logger
 from repositories.analytics_repo import (
+    load_benchmark_equity,
     load_enriched_holdings,
     load_market_valuation,
     load_previous_weights,
@@ -42,6 +43,9 @@ def refresh_portfolio_stats(
                 previous_weights=load_previous_weights(scheme_code, as_of),
                 market_pe=market_pe,
                 market_pb=market_pb,
+            )
+            stats.breakdowns["benchmark_style"] = style_weights(
+                load_benchmark_equity(scheme_code, as_of), market_pe, market_pb
             )
             upsert_portfolio_stats(scheme_code, as_of, stats)
             written += 1

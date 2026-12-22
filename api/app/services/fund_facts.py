@@ -4,14 +4,20 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any
 
-from app.repositories import benchmark_repo, facts_repo, portfolio_repo
+from app.repositories import benchmark_repo, facts_repo, fund_repo, portfolio_repo
+from app.services.series import as_points, value_on_or_before
 from app.services.tax_rules import tax_rules_for
 
 _DAYS_PER_YEAR = 365.25
 
 
 def build_facts_history(scheme_code: int) -> dict[str, Any]:
-    points = portfolio_repo.get_facts_history(scheme_code)
+    medians = facts_repo.get_category_median_ter(scheme_code)
+    points = [
+        {**r, "category_median_ter_pct": medians.get((r["as_of_date"].year,
+                                                      r["as_of_date"].month))}
+        for r in portfolio_repo.get_facts_history(scheme_code)
+    ]
     return {
         "scheme_code": scheme_code,
         "as_of_date": points[-1]["as_of_date"] if points else None,
@@ -168,13 +174,42 @@ def _tenure_years(start: date, end: date | None, today: date) -> float:
     return round(((end or today) - start).days / _DAYS_PER_YEAR, 2)
 
 
+def return_since(
+    points: list[tuple[date, float]], start: date, end: date | None
+) -> float | None:
+    """
+    Return (%) from the value on/before ``start`` to the value on/before ``end`` (latest when
+    None), both within 7 days; CAGR when the span is over one year.
+    """
+    if not points:
+        return None
+    end = min(end or points[-1][0], points[-1][0])
+    v0, v1 = value_on_or_before(points, start), value_on_or_before(points, end)
+    if not v0 or v1 is None or end <= start:
+        return None
+    days = (end - start).days
+    ratio = v1 / v0
+    ret = ratio ** (_DAYS_PER_YEAR / days) - 1.0 if days > 365 else ratio - 1.0
+    return round(ret * 100.0, 2)
+
+
 def build_managers(fund: dict[str, Any], today: date) -> dict[str, Any]:
     rows = facts_repo.get_managers(fund["parent_fund_id"])
+    nav: list[tuple[date, float]] = []
+    bench: list[tuple[date, float]] = []
+    if rows:
+        nav = as_points(fund_repo.get_nav_history(fund["scheme_code"], "MAX"), "nav_date", "nav")
+        if fund.get("benchmark_id"):
+            bench = as_points(benchmark_repo.get_benchmark_points(fund["benchmark_id"], "MAX"),
+                              "price_date", "close_value")
     managers = [
         {
             **r,
             "tenure_years": _tenure_years(r["start_date"], r["end_date"], today),
             "is_current": r["end_date"] is None or r["end_date"] >= today,
+            "fund_return_since_start_pct": return_since(nav, r["start_date"], r["end_date"]),
+            "benchmark_return_since_start_pct": return_since(bench, r["start_date"],
+                                                             r["end_date"]),
         }
         for r in rows
     ]

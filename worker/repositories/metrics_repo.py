@@ -6,11 +6,13 @@ from psycopg.types.json import Jsonb
 from core.db import get_connection
 
 METRIC_COLUMNS: tuple[str, ...] = (
-    "ret_1w", "ret_1m", "ret_3m", "ret_6m", "ret_1y", "ret_3y", "ret_5y", "ret_inception",
+    "ret_1w", "ret_1m", "ret_3m", "ret_6m", "ret_1y", "ret_2y", "ret_3y", "ret_5y", "ret_7y",
+    "ret_10y", "ret_inception",
     "std_dev_3y", "beta_3y", "alpha_3y", "sharpe_3y", "sortino_3y", "r_squared_3y",
     "tracking_error_1y", "tracking_diff_1y",
     "max_drawdown", "avg_rolling_3y", "min_rolling_3y", "max_rolling_3y",
-    "upside_capture_3y", "downside_capture_3y",
+    "upside_capture_3y", "downside_capture_3y", "max_drawdown_3y",
+    "upside_capture_max", "downside_capture_max",
     "treynor_3y", "information_ratio_3y", "tracking_error_3y",
     "history_start_date", "benchmark_id", "risk_free_rate_pct",
 )

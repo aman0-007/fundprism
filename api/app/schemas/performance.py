@@ -70,6 +70,14 @@ class RollingRiskResponse(BaseModel):
     rolling_tracking_error_1y: list[DatedValue] = Field(
         default_factory=list, description="% p.a."
     )
+    rolling_volatility_3y: list[DatedValue] = Field(default_factory=list, description="% p.a.")
+    benchmark_rolling_volatility_1y: list[DatedValue] = Field(
+        default_factory=list, description="% p.a."
+    )
+    benchmark_rolling_volatility_3y: list[DatedValue] = Field(
+        default_factory=list, description="% p.a."
+    )
+    benchmark_rolling_sharpe_3y: list[DatedValue] = []
 
 
 class PeerItem(BaseModel):
@@ -89,6 +97,8 @@ class PeerItem(BaseModel):
     upside_capture_3y: float | None = None
     downside_capture_3y: float | None = None
     max_drawdown: float | None = None
+    max_drawdown_3y: float | None = None
+    ter_pct: float | None = Field(None, description="Total expense ratio, % (AMFI)")
 
 
 class PeerComparisonResponse(BaseModel):

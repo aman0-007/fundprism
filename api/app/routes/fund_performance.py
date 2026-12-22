@@ -58,10 +58,11 @@ def benchmark_comparison(
 @router.get(
     "/{scheme_code}/rolling-risk",
     response_model=RollingRiskResponse,
-    summary="Rolling 3Y Sharpe, alpha, beta and rolling 1Y tracking error (weekly points)",
+    summary="Rolling 3Y Sharpe, alpha, beta, volatility and 1Y tracking error, with the "
+            "benchmark's rolling volatility and Sharpe (weekly points)",
     description=(
         "Points exist only where the full window is available. Alpha/beta/tracking error "
-        "need a mapped benchmark."
+        "and the benchmark series need a mapped benchmark."
     ),
     responses=NOT_FOUND,
 )

@@ -32,11 +32,11 @@ def get_fund_detail(scheme_code: int) -> dict[str, Any] | None:
     metrics_sql = """
         SELECT
             as_of_date, ret_1w, ret_1m, ret_3m, ret_6m,
-            ret_1y, ret_3y, ret_5y, ret_inception,
+            ret_1y, ret_2y, ret_3y, ret_5y, ret_7y, ret_10y, ret_inception,
             std_dev_3y, beta_3y, alpha_3y, sharpe_3y, sortino_3y, r_squared_3y,
-            tracking_error_1y, tracking_diff_1y, max_drawdown,
+            tracking_error_1y, tracking_diff_1y, max_drawdown, max_drawdown_3y,
             avg_rolling_3y, min_rolling_3y, max_rolling_3y,
-            upside_capture_3y, downside_capture_3y,
+            upside_capture_3y, downside_capture_3y, upside_capture_max, downside_capture_max,
             treynor_3y, information_ratio_3y, tracking_error_3y,
             history_start_date, risk_free_rate_pct
         FROM fund_metrics_latest
@@ -165,12 +165,16 @@ def get_nav_history(
         return list(cur.fetchall())
 
 
-def get_latest_holdings(scheme_code: int, as_of: date | None = None) -> list[dict[str, Any]]:
+def get_latest_holdings(
+    scheme_code: int, as_of: date | None = None, benchmark_id: int | None = None
+) -> list[dict[str, Any]]:
     """
     Holdings of the latest snapshot (or of the snapshot on/before ``as_of``) of
     ``scheme_code``, which must be the scheme that discloses the portfolio (see
     ``portfolio_repo.resolve_portfolio_scheme``). Empty security fields are filled from
-    ``security_master``.
+    ``security_master``. ``bench_weight_pct`` is the weight in ``benchmark_id``'s latest
+    constituent snapshot on/before the holdings date; ``bench_loaded`` tells whether such a
+    snapshot exists.
     """
     sql = """
         SELECT h.as_of_date, h.stock_isin AS isin, h.stock_name AS security_name, h.asset_class,
@@ -181,9 +185,17 @@ def get_latest_holdings(scheme_code: int, as_of: date | None = None) -> list[dic
                COALESCE(h.issuer, m.issuer) AS issuer,
                COALESCE(h.credit_rating, m.credit_rating) AS credit_rating,
                COALESCE(h.maturity_date, m.maturity_date) AS maturity_date,
-               h.ytm_pct
+               h.ytm_pct, m.coupon_pct,
+               c.weight_pct AS bench_weight_pct,
+               snap.d IS NOT NULL AS bench_loaded
         FROM fund_holdings h
         LEFT JOIN security_master m ON m.isin = h.stock_isin
+        LEFT JOIN LATERAL (
+            SELECT MAX(as_of_date) AS d FROM benchmark_constituents
+            WHERE benchmark_id = %(bid)s AND as_of_date <= h.as_of_date
+        ) snap ON TRUE
+        LEFT JOIN benchmark_constituents c
+          ON c.benchmark_id = %(bid)s AND c.as_of_date = snap.d AND c.isin = h.stock_isin
         WHERE h.scheme_code = %(code)s
           AND h.as_of_date = (
               SELECT MAX(as_of_date) FROM fund_holdings
@@ -193,7 +205,7 @@ def get_latest_holdings(scheme_code: int, as_of: date | None = None) -> list[dic
         ORDER BY h.weight_pct DESC;
     """
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute(sql, {"code": scheme_code, "as_of": as_of})
+        cur.execute(sql, {"code": scheme_code, "as_of": as_of, "bid": benchmark_id})
         return list(cur.fetchall())
 
 

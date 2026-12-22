@@ -150,10 +150,11 @@ def build_rolling_risk(scheme_code: int) -> dict[str, Any] | None:
     if ctx is None:
         return None
     keys = ("rolling_sharpe_3y", "rolling_alpha_3y", "rolling_beta_3y",
-            "rolling_tracking_error_1y")
+            "rolling_tracking_error_1y", "rolling_volatility_3y")
     series = performance_repo.get_fund_series(scheme_code, keys)
     snapshot = performance_repo.get_metrics_snapshot(scheme_code) or {}
     bench_id = snapshot.get("benchmark_id") or ctx["benchmark_id"]
+    bench_series = benchmark_repo.get_benchmark_chart_series(bench_id) if bench_id else {}
     last_dates = [s[-1]["date"] for k in keys if (s := series.get(k))]
     return {
         "scheme_code": scheme_code,
@@ -162,6 +163,8 @@ def build_rolling_risk(scheme_code: int) -> dict[str, Any] | None:
         "updated_at": series.get("updated_at"),
         "risk_free_rate_pct": snapshot.get("risk_free_rate_pct"),
         **{k: series.get(k) or [] for k in keys},
+        **{f"benchmark_{k}": bench_series.get(k) or []
+           for k in ("rolling_volatility_1y", "rolling_volatility_3y", "rolling_sharpe_3y")},
     }
 
 
@@ -173,7 +176,7 @@ def peer_comparison(
     list (the scheme itself is always kept).
     """
     medians: dict[str, float | None] = {}
-    for col in performance_repo.PEER_METRIC_COLUMNS:
+    for col in performance_repo.PEER_MEDIAN_COLUMNS:
         values = [float(p[col]) for p in category_rows if p[col] is not None]
         medians[col] = round(median(values), 4) if values else None
     peers = [p for p in category_rows if p["rn"] <= limit or p["scheme_code"] == scheme_code]

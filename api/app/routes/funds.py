@@ -4,7 +4,7 @@ from typing import Any
 from fastapi import APIRouter, Query
 
 from app.core.cache import cache_key
-from app.repositories import benchmark_repo, fund_repo, performance_repo, portfolio_repo
+from app.repositories import benchmark_repo, fund_repo, performance_repo
 from app.repositories.common import effective_period, window_start
 from app.routes.common import (
     NOT_FOUND,
@@ -25,7 +25,9 @@ from app.schemas.fund import (
     FundNavResponse,
     HoldingItem,
 )
+from app.services import portfolio
 from app.services.analytics import compute_fund_analytics
+from app.services.categories import category_stress
 from app.services.series import as_points
 
 router = APIRouter(prefix="/api/v1/funds", tags=["Funds"])
@@ -126,6 +128,12 @@ def get_fund_analytics(
         rows = [r for r in full if start is None or r["nav_date"] >= start]
         benchmark, bench_points = _benchmark_for(scheme_code, full[0]["nav_date"])
         computed = compute_fund_analytics(rows, bench_points, full_rows=full)
+        ctx = performance_repo.get_fund_context(scheme_code) or {}
+        if ctx.get("sebi_category"):
+            medians = {s["name"]: s["median_pct"]
+                       for s in category_stress(ctx["sebi_category"], ctx["plan_type"])}
+            for scenario in computed["stress_scenarios"]:
+                scenario["category_median_return_pct"] = medians.get(scenario["name"])
         return FundAnalyticsResponse(
             scheme_code=scheme_code, period=period, benchmark=benchmark, **computed
         )
@@ -157,16 +165,13 @@ def _benchmark_for(
     description="Use `/holdings/dates` to list available disclosure dates. All plans of a fund "
                 "share one portfolio: when this scheme has no disclosure of its own, the sibling "
                 "plan's disclosure is used. Empty security fields are filled from the security "
-                "master.",
+                "master. Benchmark weights need the benchmark's constituents.",
 )
 def get_fund_holdings(
     scheme_code: SchemeCode,
     as_of: date | None = Query(None, description="Snapshot on/before this date"),
 ) -> list[HoldingItem]:
     def load() -> list[HoldingItem]:
-        portfolio_code = portfolio_repo.resolve_portfolio_scheme(scheme_code)
-        if portfolio_code is None:
-            return []
-        return [HoldingItem(**r) for r in fund_repo.get_latest_holdings(portfolio_code, as_of)]
+        return [HoldingItem(**r) for r in portfolio.build_holdings(scheme_code, as_of)]
 
     return cached_list(cache_key("holdings", scheme_code, as_of), HoldingItem, load)

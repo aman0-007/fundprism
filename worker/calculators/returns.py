@@ -15,7 +15,7 @@ def _nav_on_or_before(
 
 def compute_trailing_returns(nav: pd.Series) -> dict[str, float | None]:
     """
-    Computes 1W, 1M, 3M, 6M (absolute %) and 1Y, 3Y, 5Y, Inception (CAGR %).
+    Computes 1W, 1M, 3M, 6M, 1Y (plain %) and 2Y, 3Y, 5Y, 7Y, 10Y, Inception (CAGR %).
     Returns None for periods longer than the fund's history.
     """
     keys = [
@@ -24,8 +24,11 @@ def compute_trailing_returns(nav: pd.Series) -> dict[str, float | None]:
         "ret_3m",
         "ret_6m",
         "ret_1y",
+        "ret_2y",
         "ret_3y",
         "ret_5y",
+        "ret_7y",
+        "ret_10y",
         "ret_inception",
     ]
     if nav.empty or len(nav) < 2:
@@ -37,12 +40,13 @@ def compute_trailing_returns(nav: pd.Series) -> dict[str, float | None]:
     start_date = nav.index[0]
     start_val = float(nav.iloc[0])
 
-    # Absolute returns (< 1 year)
+    # Plain returns (up to 1 year)
     abs_offsets = {
         "ret_1w": pd.DateOffset(weeks=1),
         "ret_1m": pd.DateOffset(months=1),
         "ret_3m": pd.DateOffset(months=3),
         "ret_6m": pd.DateOffset(months=6),
+        "ret_1y": pd.DateOffset(years=1),
     }
 
     results: dict[str, float | None] = {}
@@ -57,8 +61,8 @@ def compute_trailing_returns(nav: pd.Series) -> dict[str, float | None]:
         else:
             results[key] = round(((end_val / found[1]) - 1.0) * 100.0, 4)
 
-    # Annualized CAGR (>= 1 year)
-    cagr_years = {"ret_1y": 1, "ret_3y": 3, "ret_5y": 5}
+    # Annualized CAGR (more than 1 year)
+    cagr_years = {"ret_2y": 2, "ret_3y": 3, "ret_5y": 5, "ret_7y": 7, "ret_10y": 10}
     for key, years in cagr_years.items():
         target = end_date - pd.DateOffset(years=years)
         if target < start_date:

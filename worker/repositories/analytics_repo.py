@@ -184,6 +184,41 @@ def load_enriched_holdings(scheme_code: int, as_of: date) -> list[Holding]:
     ]
 
 
+def load_benchmark_equity(scheme_code: int, as_of: date) -> list[Holding]:
+    """
+    Constituents of the scheme's benchmark (latest snapshot on/before ``as_of``) as equity
+    holdings with market-cap class and the nearest P/E, P/B.
+    """
+    sql = """
+        SELECT c.isin, COALESCE(c.security_name, m.security_name, c.isin) AS name,
+               c.weight_pct, COALESCE(c.sector, m.sector) AS sector,
+               m.market_cap_class, v.pe, v.pb
+        FROM funds f
+        JOIN benchmark_constituents c ON c.benchmark_id = f.benchmark_id
+        LEFT JOIN security_master m ON m.isin = c.isin
+        LEFT JOIN LATERAL (
+            SELECT pe, pb FROM security_valuations sv
+            WHERE sv.isin = c.isin
+              AND sv.as_of_date BETWEEN %(as_of)s::date - %(lookback)s::int AND %(as_of)s
+            ORDER BY sv.as_of_date DESC LIMIT 1
+        ) v ON TRUE
+        WHERE f.scheme_code = %(code)s
+          AND c.as_of_date = (SELECT MAX(as_of_date) FROM benchmark_constituents x
+                              WHERE x.benchmark_id = f.benchmark_id
+                                AND x.as_of_date <= %(as_of)s);
+    """
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(sql, {"code": scheme_code, "as_of": as_of,
+                          "lookback": _VALUATION_LOOKBACK_DAYS})
+        rows = cur.fetchall()
+    return [
+        Holding(isin=r["isin"], name=r["name"], asset_class="EQUITY",
+                weight_pct=float(r["weight_pct"]), sector=r["sector"],
+                market_cap=r["market_cap_class"], pe=_to_float(r["pe"]), pb=_to_float(r["pb"]))
+        for r in rows
+    ]
+
+
 def load_previous_weights(scheme_code: int, as_of: date) -> dict[str, float] | None:
     """Non-cash weights of the snapshot immediately before ``as_of`` (within ~2 months)."""
     sql = """

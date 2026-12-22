@@ -72,7 +72,7 @@ def get_benchmark_series(
 @router.get(
     "/{benchmark_id}/charts",
     response_model=BenchmarkChartsResponse,
-    summary="Pre-computed benchmark monthly/calendar/rolling returns",
+    summary="Pre-computed benchmark drawdown and monthly/calendar/rolling returns",
     responses=NOT_FOUND,
 )
 def get_benchmark_charts(benchmark_id: int = BenchmarkId) -> BenchmarkChartsResponse:
@@ -83,6 +83,7 @@ def get_benchmark_charts(benchmark_id: int = BenchmarkId) -> BenchmarkChartsResp
         series = benchmark_repo.get_benchmark_chart_series(benchmark_id)
         for key in ("rolling_1y", "rolling_3y", "rolling_5y"):
             series[key] = dated_values(series.get(key), "rolling_cagr")
+        series["drawdown"] = dated_values(series.get("drawdown"), "drawdown_pct")
         return BenchmarkChartsResponse(**meta, **series)
 
     return cached_model(

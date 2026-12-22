@@ -2,6 +2,7 @@ from typing import Any
 
 import pandas as pd
 
+from calculators.risk import covers_window
 from calculators.sampling import weekly_last
 
 
@@ -30,3 +31,19 @@ def compute_drawdown(nav: pd.Series) -> dict[str, Any]:
     ]
 
     return {"max_drawdown": max_dd, "series": series}
+
+
+def max_drawdown_over(nav: pd.Series, years: int = 3) -> float | None:
+    """
+    Max drawdown (%) within the trailing ``years`` (peaks before the window are ignored).
+    None when the history does not cover the window.
+    """
+    nav = nav.sort_index().dropna()
+    if len(nav) < 2:
+        return None
+    cutoff = nav.index[-1] - pd.DateOffset(years=years)
+    if not covers_window(nav.index, cutoff):
+        return None
+    window = nav.loc[cutoff:]
+    dd = (window / window.cummax() - 1.0) * 100.0
+    return round(float(dd.min()), 4)

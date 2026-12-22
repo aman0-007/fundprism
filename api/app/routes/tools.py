@@ -167,6 +167,8 @@ def _overlap(scheme_a: int, scheme_b: int, include_non_equity: bool) -> OverlapR
         as_of_date_a=as_of_a,
         as_of_date_b=as_of_b,
         total_overlap_pct=total_overlap,
+        holdings_count_a=tools_repo.count_compared_holdings(port_a, include_non_equity),
+        holdings_count_b=tools_repo.count_compared_holdings(port_b, include_non_equity),
         common_stocks_count=len(stocks),
         common_stocks=stocks,
     )

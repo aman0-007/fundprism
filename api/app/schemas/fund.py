@@ -19,9 +19,12 @@ class FundMetrics(BaseModel):
     ret_1m: float | None = None
     ret_3m: float | None = None
     ret_6m: float | None = None
-    ret_1y: float | None = None
-    ret_3y: float | None = None
-    ret_5y: float | None = None
+    ret_1y: float | None = Field(None, description="Plain 1-year return, %")
+    ret_2y: float | None = Field(None, description="CAGR, %")
+    ret_3y: float | None = Field(None, description="CAGR, %")
+    ret_5y: float | None = Field(None, description="CAGR, %")
+    ret_7y: float | None = Field(None, description="CAGR, %")
+    ret_10y: float | None = Field(None, description="CAGR, %")
     ret_inception: float | None = None
     std_dev_3y: float | None = None
     beta_3y: float | None = None
@@ -31,12 +34,19 @@ class FundMetrics(BaseModel):
     r_squared_3y: float | None = None
     tracking_error_1y: float | None = None
     tracking_diff_1y: float | None = None
-    max_drawdown: float | None = None
+    max_drawdown: float | None = Field(None, description="Over the full history, % (<= 0)")
+    max_drawdown_3y: float | None = Field(None, description="Within the last 3 years, % (<= 0)")
     avg_rolling_3y: float | None = None
     min_rolling_3y: float | None = None
     max_rolling_3y: float | None = None
     upside_capture_3y: float | None = None
     downside_capture_3y: float | None = None
+    upside_capture_max: float | None = Field(
+        None, description="Monthly geometric upside capture over the full common history, %"
+    )
+    downside_capture_max: float | None = Field(
+        None, description="Monthly geometric downside capture over the full common history, %"
+    )
     treynor_3y: float | None = Field(
         None, description="(Annualized return - risk-free) / beta, in % points"
     )
@@ -132,6 +142,15 @@ class HoldingItem(BaseModel):
     credit_rating: str | None = None
     maturity_date: date | None = None
     ytm_pct: float | None = None
+    benchmark_weight_pct: float | None = Field(
+        None, description="Weight in the fund's benchmark (equity; null without constituents)"
+    )
+    active_weight_pct: float | None = Field(None, description="weight_pct - benchmark_weight_pct")
+    modified_duration_yrs: float | None = Field(
+        None,
+        description="From coupon, maturity and yield (half-yearly coupons for government "
+                    "securities, yearly otherwise); null if any of them is missing",
+    )
 
 
 class VarMetrics(BaseModel):
@@ -168,6 +187,9 @@ class StressScenario(BaseModel):
         None, description="Benchmark return over the same window (when mapped)"
     )
     excess_return_pct: float | None = None
+    category_median_return_pct: float | None = Field(
+        None, description="Median return of the category's funds (same plan type) in the window"
+    )
 
 
 class HistogramBin(BaseModel):

@@ -53,6 +53,10 @@ class BenchmarkConstituentsResponse(BenchmarkSummary):
 
 class BenchmarkChartsResponse(BenchmarkSummary):
     updated_at: datetime | None = None
+    drawdown: list[DatedValue] = Field(
+        default_factory=list,
+        description="Drawdown from the running peak, % (weekly points plus the lowest day)",
+    )
     monthly_returns: list[MonthlyReturn] = []
     calendar_returns: list[CalendarReturn] = []
     rolling_1y: list[DatedValue] = Field(default_factory=list, description="Rolling CAGR, %")

@@ -31,7 +31,7 @@ class FakeRedis:
 def _peer_rows(n: int) -> list[dict]:
     rows = []
     for i in range(n):
-        row = {c: None for c in performance_repo.PEER_METRIC_COLUMNS}
+        row = {c: None for c in performance_repo.PEER_MEDIAN_COLUMNS}
         row.update(scheme_code=i + 1, scheme_name=f"F{i}", amc_name="A", aum_cr=None,
                    as_of_date=date(2026, 12, 19), rn=i + 1, ret_3y=float(100 - i),
                    ret_1y=float(i))
@@ -271,3 +271,84 @@ def test_a1_a2_a3_endpoints() -> None:
             shares = [p["share_pct"] for g in industry.json()["groups"] for p in g["points"]
                       if p["period_end"] == latest]
             assert sum(shares) == pytest.approx(100.0, abs=0.01)
+
+
+# --- Section 1 'Add' items and section 4 ---------------------------------------------------
+
+def test_modified_duration() -> None:
+    from app.services.bonds import holding_modified_duration, modified_duration
+
+    as_of = date(2026, 1, 1)
+    zero = modified_duration(0.0, date(2031, 1, 1), 7.0, as_of)
+    assert zero == pytest.approx(5.0 / 1.07, abs=0.01)
+    # Par bond, yearly coupon: Macaulay = (1 + y) / y x (1 - (1 + y)^-n)
+    par = modified_duration(8.0, date(2036, 1, 1), 8.0, as_of)
+    assert par == pytest.approx((1.08 / 0.08) * (1 - 1.08 ** -10) / 1.08, abs=0.01)
+    assert modified_duration(None, date(2036, 1, 1), 8.0, as_of) is None
+    assert modified_duration(8.0, date(2036, 1, 1), None, as_of) is None
+    gsec = holding_modified_duration("IN0020230085", 7.0, date(2033, 1, 1), 7.0, as_of)
+    # Par bond, half-yearly coupons: (1 + y/2) / (y/2) x (1 - (1 + y/2)^-14) / 2 / (1 + y/2)
+    assert gsec == pytest.approx((1.035 / 0.035) * (1 - 1.035 ** -14) / 2 / 1.035, abs=0.01)
+
+
+def test_portfolio_helpers() -> None:
+    from app.services.portfolio import _active_share, _benchmark_market_cap, style_mix
+
+    bench = [{"isin": "A", "weight_pct": 60.0, "market_cap_class": "LARGE"},
+             {"isin": "B", "weight_pct": 40.0, "market_cap_class": None}]
+    # Fund scaled to 100 (A 50, C 50): (|50 - 60| + |0 - 40| + |50 - 0|) / 2 = 50
+    assert _active_share({"A": 30.0, "C": 30.0}, bench) == 50.0
+    assert _active_share({}, bench) is None
+    assert _benchmark_market_cap(bench) == {"large_cap_pct": 60.0, "mid_cap_pct": 0.0,
+                                            "small_cap_pct": 0.0, "unclassified_pct": 40.0}
+    mix = style_mix({"style": {"LARGE|VALUE": 20.0, "MID|GROWTH": 60.0}}, 80.0)
+    assert mix == {"value_pct": 25.0, "blend_pct": 0.0, "growth_pct": 75.0}
+    assert style_mix({}, 80.0)["value_pct"] is None
+
+
+def test_manager_return_since_start() -> None:
+    from app.services.fund_facts import return_since
+
+    pts = [(date(2020, 1, 1), 100.0), (date(2022, 1, 1), 121.0), (date(2022, 7, 1), 130.0)]
+    assert return_since(pts, date(2020, 1, 1), date(2022, 1, 1)) == pytest.approx(10.0, abs=0.01)
+    assert return_since(pts, date(2022, 1, 1), None) == pytest.approx(7.44, abs=0.01)  # plain
+    assert return_since(pts, date(2019, 1, 1), None) is None  # no NAV at the start
+
+
+def test_new_fields_in_responses() -> None:
+    with TestClient(app) as client:
+        metrics = client.get(f"/api/v1/funds/{FUND}").json()["metrics"]
+        assert {"ret_2y", "ret_7y", "ret_10y", "max_drawdown_3y", "upside_capture_max",
+                "downside_capture_max"} <= set(metrics)
+        holding = client.get(f"/api/v1/funds/{FUND}/holdings").json()[0]
+        assert {"benchmark_weight_pct", "active_weight_pct", "modified_duration_yrs"} <= set(
+            holding)
+        risk = client.get(f"/api/v1/funds/{FUND}/rolling-risk").json()
+        assert {"rolling_volatility_3y", "benchmark_rolling_volatility_1y",
+                "benchmark_rolling_volatility_3y", "benchmark_rolling_sharpe_3y"} <= set(risk)
+        peers = client.get(f"/api/v1/funds/{FUND}/peers").json()
+        assert {"ter_pct", "max_drawdown_3y"} <= set(peers["peers"][0])
+        assert {"ter_pct", "max_drawdown_3y"} <= set(peers["category_median"])
+        portfolio = client.get(f"/api/v1/funds/{FUND}/portfolio").json()
+        assert {"active_share_pct", "benchmark_market_cap", "benchmark_credit_ratings",
+                "benchmark_maturity_profile"} <= set(portfolio)
+        assert "weights" in portfolio["style_box"]
+        assert {"category_median_pe", "category_median_pb"} <= set(portfolio["valuation"])
+        assert {"benchmark_modified_duration_yrs", "benchmark_ytm_pct"} <= set(
+            portfolio["debt_metrics"])
+        history = client.get(f"/api/v1/funds/{FUND}/portfolio/history").json()["points"][-1]
+        assert {"value_pct", "blend_pct", "growth_pct"} <= set(history)
+        facts = client.get(f"/api/v1/funds/{FUND}/facts/history").json()["points"]
+        assert all("category_median_ter_pct" in p for p in facts)
+        stress = client.get(f"/api/v1/funds/{FUND}/analytics").json()["stress_scenarios"]
+        assert all("category_median_return_pct" in s for s in stress)
+        overlap = client.get("/api/v1/tools/overlap",
+                             params={"scheme_a": FUND, "scheme_b": 119775}).json()
+        assert overlap["holdings_count_a"] >= overlap["common_stocks_count"]
+        bench = client.get("/api/v1/benchmarks").json()[0]["benchmark_id"]
+        assert "drawdown" in client.get(f"/api/v1/benchmarks/{bench}/charts").json()
+        for key in ("ret_1m", "ret_3m", "ret_6m", "ret_2y", "ret_7y", "ret_10y", "ter_pct",
+                    "max_drawdown_3y"):
+            resp = client.get("/api/v1/screener", params={"sort_by": key})
+            assert resp.status_code == 200, key
+            assert key in resp.json()["items"][0]

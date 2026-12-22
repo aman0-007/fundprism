@@ -8,7 +8,8 @@ Nightly pipeline:
 3. Scheme -> benchmark mapping
 4. NAV validation (circuit breaker + confirmation of genuine quarantined moves) and upsert
 5. Gap repair from MFapi for backfilled schemes missing recent NAVs
-6. Proxy benchmark refresh + benchmark chart series; derived risk-free rate (liquid fund)
+6. Proxy benchmark refresh + benchmark chart series (returns, drawdown); derived risk-free
+   rate (liquid fund); benchmark rolling volatility and Sharpe
 7. Per-fund metrics, chart series, rolling risk series, monthly metric snapshots
 8. Category period ranks (1M ... 10Y returns, ranks and quartiles)
 9. API cache invalidation
@@ -21,13 +22,16 @@ import pandas as pd
 from calculators import (
     RiskFreeCurve,
     compute_calendar_returns,
+    compute_capture_ratios_max,
     compute_drawdown,
     compute_monthly_heatmap,
     compute_passive_metrics,
     compute_risk_metrics,
     compute_rolling_returns,
     compute_rolling_risk,
+    compute_rolling_volatility,
     compute_trailing_returns,
+    max_drawdown_over,
 )
 from core import close_pool, get_logger, get_settings
 from core.cache import clear_api_cache
@@ -146,8 +150,27 @@ def refresh_benchmarks(run: JobRun) -> dict[int, pd.Series]:
         for years in (1, 3, 5):
             rolling = compute_rolling_returns(series, window_years=years)
             upsert_benchmark_chart_series(bench_id, f"rolling_{years}y", rolling["series"])
+        upsert_benchmark_chart_series(bench_id, "drawdown", compute_drawdown(series)["series"])
     run.record("benchmarks_refreshed", len(series_by_id))
     return series_by_id
+
+
+def refresh_benchmark_risk(series_by_id: dict[int, pd.Series], rf_curve: RiskFreeCurve) -> int:
+    """Rolling volatility (1Y, 3Y) and rolling 3Y Sharpe of every benchmark."""
+    done = 0
+    for bench_id, series in series_by_id.items():
+        if series.empty or len(series) < 2:
+            continue
+        sharpe = compute_rolling_risk(series, None, risk_free_rate=rf_curve)
+        upsert_benchmark_chart_series(bench_id, "rolling_sharpe_3y", sharpe["rolling_sharpe_3y"])
+        upsert_benchmark_chart_series(
+            bench_id, "rolling_volatility_3y", sharpe["rolling_volatility_3y"]
+        )
+        upsert_benchmark_chart_series(
+            bench_id, "rolling_volatility_1y", compute_rolling_volatility(series, 1)
+        )
+        done += 1
+    return done
 
 
 def compute_fund_analytics(
@@ -180,7 +203,9 @@ def compute_fund_analytics(
         **trailing,
         **risk,
         **passive,
+        **compute_capture_ratios_max(nav_series, bench_series),
         "max_drawdown": dd["max_drawdown"],
+        "max_drawdown_3y": max_drawdown_over(nav_series, years=3),
         "avg_rolling_3y": rolling_3y["avg_rolling"],
         "min_rolling_3y": rolling_3y["min_rolling"],
         "max_rolling_3y": rolling_3y["max_rolling"],
@@ -217,6 +242,7 @@ def run_nightly_pipeline() -> None:
         run.record("risk_free_rates_derived", derive_risk_free_rates())
 
         rf_curve = RiskFreeCurve(get_risk_free_series(), settings.risk_free_rate)
+        run.record("benchmark_risk_series", refresh_benchmark_risk(benchmark_series, rf_curve))
         processed = 0
         errors = 0
         for fund in get_active_funds(option_type="GROWTH"):
