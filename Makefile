@@ -1,5 +1,5 @@
 .PHONY: up down build logs migrate-up migrate-down run-worker run-holdings \
-        db-shell flush-cache reset-db bootstrap-prod deploy backup-db lint test openapi
+        db-shell verify-data flush-cache reset-db bootstrap-prod deploy backup-db lint test openapi
 
 -include .env
 export
@@ -30,6 +30,10 @@ run-holdings:
 
 db-shell:
 	docker compose exec db psql -U $(POSTGRES_USER) -d $(POSTGRES_DB)
+
+# Read-only data completeness and sanity report (see db/verify_data.sql).
+verify-data:
+	docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U $(POSTGRES_USER) -d $(POSTGRES_DB) -f - < db/verify_data.sql
 
 flush-cache:
 	docker compose exec redis redis-cli FLUSHDB
