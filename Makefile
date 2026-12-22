@@ -42,18 +42,22 @@ reset-db:
 	$(MAKE) migrate-up
 
 bootstrap-prod:
-	@echo "0/5 Applying database migrations..."
+	@echo "0/7 Applying database migrations..."
 	$(MAKE) migrate-up
-	@echo "1/5 Seeding all AMFI schemes into funds table..."
+	@echo "1/7 Seeding all AMFI schemes into funds table..."
 	docker compose --profile tools run --rm worker
-	@echo "2/5 Seeding automated proxy benchmarks & mapping categories..."
+	@echo "2/7 Seeding automated proxy benchmarks & mapping categories..."
 	docker compose --profile tools run --rm worker python -m jobs.seed_benchmarks
-	@echo "3/5 Backfilling 10+ year NAV history for all Direct Growth funds..."
+	@echo "3/7 Backfilling 10+ year NAV history for all Direct Growth funds..."
 	docker compose --profile tools run --rm worker python -m jobs.backfill_history
-	@echo "4/5 Computing all quant metrics & chart series across full history..."
+	@echo "4/7 Computing all quant metrics & chart series across full history..."
 	docker compose --profile tools run --rm worker
-	@echo "5/5 Syncing SEBI monthly holdings, AUM, and expense ratios..."
+	@echo "5/7 Syncing SEBI monthly holdings, AUM, and expense ratios..."
 	docker compose --profile tools run --rm worker python -m jobs.monthly_holdings
+	@echo "6/7 Rebuilding industry AUM and flow estimates from the loaded NAVs..."
+	docker compose --profile tools run --rm worker python -m jobs.amfi_disclosures --rebuild-industry
+	@echo "7/7 Computing peer ranks, portfolio stats, factor exposures and attribution (full history)..."
+	docker compose --profile tools run --rm worker python -m jobs.monthly_analytics --full
 
 lint:
 	docker compose --profile tools run --rm worker ruff check .
