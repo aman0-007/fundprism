@@ -119,3 +119,25 @@ def test_holdings_fetch_404_is_not_covered_and_not_retried(monkeypatch) -> None:
     sleeps = _mock_holdings_client(monkeypatch, [404])
     assert _get_with_retry("https://x/1", {}, 1, max_retries=5) is None
     assert sleeps == []
+
+
+def test_holdings_with_impossible_weight_are_skipped(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from ingest import holdings_client
+
+    monkeypatch.setattr(holdings_client, "get_settings", lambda: SimpleNamespace(
+        holdings_api_url="https://x/{scheme_code}", holdings_api_key="k", holdings_api_host="",
+        holdings_max_retries=0, holdings_aum_unit="none"))
+    monkeypatch.setattr(holdings_client, "_get_with_retry", lambda *_a: {
+        "snapshot": {"snapshot_date": "2026-11-30"},
+        "holdings": [
+            {"stock_name": "Good Co", "isin": "INE000A01011", "weight_pct": 9.5},
+            {"stock_name": "Short future", "weight_pct": -3.2},
+            {"stock_name": "308260100.0", "weight_pct": 5886.29},
+            {"stock_name": "Some Fund", "weight_pct": -21894.2672},
+            {"stock_name": "NaN Co", "weight_pct": "nan"},
+        ],
+    })
+    result = holdings_client.fetch_scheme_holdings(1)
+    assert [h["stock_name"] for h in result["holdings"]] == ["Good Co", "Short future"]

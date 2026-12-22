@@ -1,4 +1,5 @@
 import hashlib
+import math
 import re
 import time
 from datetime import date, timedelta
@@ -20,6 +21,8 @@ _DEBT_KEYWORDS = (
     "treasury bill", "t-bill", "bond", "debenture", "ncd", "commercial paper",
     "certificate of deposit", "cp ", "cd ", "debt",
 )
+MAX_HOLDING_WEIGHT_PCT = 100.0
+
 # Multipliers converting the holdings API's AUM figure to INR crore.
 _AUM_UNIT_TO_CRORE = {"crore": 1.0, "lakh": 0.01, "rupee": 1e-7}
 
@@ -217,6 +220,16 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
         has_isin = bool(isin and isin != "-")
         if not has_isin:
             isin = _synthetic_isin(name)
+
+        # A single holding cannot exceed 100 % of the portfolio (either way, for derivative
+        # shorts); larger values are provider junk such as a quantity in the weight field,
+        # and would also overflow fund_holdings.weight_pct NUMERIC(7,4).
+        if not math.isfinite(weight_val) or abs(weight_val) > MAX_HOLDING_WEIGHT_PCT:
+            logger.warning(
+                "Scheme %d: skipped holding '%s' with invalid weight_pct=%s.",
+                scheme_code, name, weight_val,
+            )
+            continue
 
         parsed_rows.append((item, isin, name, has_isin, weight_val))
 
