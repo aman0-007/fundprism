@@ -79,8 +79,8 @@ AMFI / MFapi.in / RapidAPI (SEBI Holdings)
 API v2.0.0 has 38 read-only `GET` endpoints: fund detail, NAV and charts, risk analytics,
 benchmark comparison, peers and category ranks, portfolio and attribution, facts and AUM,
 categories, industry AUM, benchmarks, the yield curve, the screener and investor tools
-(overlap, backtest, correlation). See [`CHARTS_API.md`](./CHARTS_API.md) for every endpoint
-and field, and `docs/openapi.yaml` / `docs/swagger.html` for the full spec.
+(overlap, backtest, correlation). Every endpoint and field is described in `docs/openapi.yaml`
+(open `docs/swagger.html` in a browser, or `/docs` on a running API).
 
 ### Interactive API Documentation
 Once the API container is running, browse and test all endpoints directly in the browser:

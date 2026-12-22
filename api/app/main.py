@@ -43,7 +43,7 @@ worker run, so cached data is never older than the database.
 **Sources.** NAVs: AMFI (daily) and MFapi.in (history). Scheme AUM: AMFI quarterly
 average AUM. Expense ratios: AMFI monthly TER disclosure. Holdings: monthly portfolio
 disclosures. Benchmarks, factsheet facts, managers, security and factor data: worker
-reference imports or values derived in the worker (see `CHARTS_API.md`).
+reference imports or values derived in the worker (see `GET /api/v1/data-status`).
 """
 
 OPENAPI_TAGS = [

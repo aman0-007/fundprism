@@ -2,7 +2,7 @@
 
 This document is the complete technical reference for building, deploying, operating, and maintaining the FundPrism backend.
 
-For the chart-by-chart map of API endpoints and response fields, see [`CHARTS_API.md`](CHARTS_API.md).
+For every API endpoint and response field, see the OpenAPI spec: `docs/openapi.yaml` (or `docs/swagger.html`, or `/docs` on a running API).
 
 ---
 
@@ -400,7 +400,6 @@ Create the log directory once with `mkdir -p /path/to/fundprism/logs` (git-ignor
 | :--- | :--- |
 | `docker-compose.yml` | Defines `db` (TimescaleDB 2.32 / PG17), `redis` (256 MB LRU), `api` (health-checked; uvicorn options from `UVICORN_ARGS`, default 2 workers), and `--profile tools` services (`worker`, `migrate`); ports bound to 127.0.0.1 |
 | `Makefile` | CLI shortcuts for dev, testing, linting, migrations, `bootstrap-prod`, `deploy` and `backup-db` |
-| `CHARTS_API.md` | Chart → endpoint → response-field reference and live data coverage |
 | `docs/openapi.json`, `docs/openapi.yaml`, `docs/swagger.html` | Exported OpenAPI 3.1 spec and a standalone Swagger UI page (regenerate with `make openapi`) |
 | Host-level Nginx | Production HTTPS termination and reverse proxy to the API |
 
@@ -438,7 +437,7 @@ $W jobs.import_reference_data --sync
 
 Holdings already stored can be re-derived without new API calls: `python -m jobs.monthly_analytics --steps portfolio` refreshes constituents, cap classes and portfolio stats from `fund_holdings`.
 
-Reference datasets: `benchmark_tri`, `benchmark_constituents`, `security_master`, `security_valuations`, `fund_facts`, `fund_managers`, `fund_profile`, `risk_free_rates`, `factor_returns`, `yield_curve`. Formats: `worker/data/reference/README.md`. Current gaps that block some charts (sectors, valuations, managers, profile fields) are listed in `CHARTS_API.md` §5.
+Reference datasets: `benchmark_tri`, `benchmark_constituents`, `security_master`, `security_valuations`, `fund_facts`, `fund_managers`, `fund_profile`, `risk_free_rates`, `factor_returns`, `yield_curve`. Formats: `worker/data/reference/README.md`. Datasets still missing show `rows: 0` in `GET /api/v1/data-status`; §8 lists what each gap blocks.
 
 ---
 

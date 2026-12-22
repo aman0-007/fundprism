@@ -31,7 +31,7 @@ info:
     disclosures. Benchmarks, factsheet facts, managers, security and factor data:
     worker
 
-    reference imports or values derived in the worker (see `CHARTS_API.md`).
+    reference imports or values derived in the worker (see `GET /api/v1/data-status`).
 
     '
   version: 2.0.0
