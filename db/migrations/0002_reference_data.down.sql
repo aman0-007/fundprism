@@ -1,0 +1,12 @@
+DROP TABLE IF EXISTS reference_imports;
+DROP TABLE IF EXISTS yield_curve;
+DROP TABLE IF EXISTS factor_returns;
+DROP TABLE IF EXISTS risk_free_rates;
+DROP TABLE IF EXISTS fund_profile;
+DROP TABLE IF EXISTS fund_managers;
+DROP TABLE IF EXISTS amfi_disclosure_loads;
+DROP TABLE IF EXISTS fund_aum_quarterly;
+DROP TABLE IF EXISTS fund_facts_monthly;
+DROP TABLE IF EXISTS benchmark_constituents;
+DROP TABLE IF EXISTS security_valuations;
+DROP TABLE IF EXISTS security_master;

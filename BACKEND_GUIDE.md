@@ -70,20 +70,15 @@ Jobs without a Make target run as `docker compose --profile tools run --rm worke
 
 ## 3. Database Migrations
 
-Migrations live in `db/migrations/` and run via the `migrate` tool container (`--profile tools`). All migrations after `0002` are additive.
+Migrations live in `db/migrations/` and run via the `migrate` tool container (`--profile tools`). Each has an `up` and a `down` script; every table is created once, in its final form.
 
 | Migration | Contents |
 | :--- | :--- |
-| `0001_init_schema` | Core tables: `funds`, `nav_history`, `benchmarks`, `benchmark_history`, `fund_metrics_latest`, `fund_chart_series`, `fund_holdings`, `nav_anomalies` |
-| `0002_nav_hypertable_compression` | Converts `nav_history` and `benchmark_history` into TimescaleDB hypertables (1-year chunks) with compression after 30 days |
-| `0003_analytics_reference_data` | Fund taxonomy columns (`sebi_category`, `category_group`, `amfi_last_seen`, `history_backfilled_at`, `benchmark_source`, `BONUS` option); benchmark provenance (`source`, `proxy_scheme_code`); richer holdings columns; new tables `benchmark_constituents`, `benchmark_chart_series`, `security_master`, `security_valuations`, `fund_facts_monthly`, `fund_portfolio_stats`, `fund_managers`, `fund_profile`, `risk_free_rates`, `factor_returns`, `fund_factor_exposures`, `fund_attribution`, `fund_peer_ranks`, `category_return_stats`, `fund_metrics_history`, `job_runs`, `reference_imports`; extra risk ratios on `fund_metrics_latest`; anomaly resolution columns |
-| `0004_derived_reference_provenance` | `benchmark_constituents.source` (official imports win over `DERIVED_PROXY_HOLDINGS`) |
-| `0005_amfi_disclosures` | `fund_aum_quarterly` (AMFI quarterly average AUM), `amfi_disclosure_loads` (resumable load ledger), `funds.aum_as_of_date / aum_source / ter_as_of_date`, `fund_facts_monthly.ter_source` |
-| `0006_api_v2` | Tax codes `OVERSEAS_FOF` and `LISTED_NON_EQUITY` (check constraint + backfill for FoF Overseas, Gold/Silver/Overseas ETFs); `fund_period_ranks` (category returns table); `industry_aum_quarterly` (industry AUM/flows); `ret_2y, ret_7y, ret_10y, max_drawdown_3y, upside_capture_max, downside_capture_max` on `fund_metrics_latest` and `fund_metrics_history`; `fund_attribution.by_security`; `yield_curve` |
+| `0001_core_schema` | TimescaleDB extension; `benchmarks`, `funds`; `nav_history` and `benchmark_history` as hypertables (1-year chunks, compressed after 30 days); `fund_metrics_latest`, `fund_metrics_history` (month-end snapshots); `fund_chart_series`, `benchmark_chart_series`; `fund_holdings`; `nav_anomalies`; `job_runs` |
+| `0002_reference_data` | `security_master`, `security_valuations`, `benchmark_constituents`, `fund_facts_monthly`, `fund_aum_quarterly`, `amfi_disclosure_loads`, `fund_managers`, `fund_profile`, `risk_free_rates`, `factor_returns`, `yield_curve`, `reference_imports` |
+| `0003_analytics` | `fund_portfolio_stats`, `fund_peer_ranks`, `category_return_stats`, `fund_period_ranks`, `industry_aum_quarterly`, `fund_factor_exposures`, `fund_attribution` |
 
-Check the applied version with `SELECT version, dirty FROM schema_migrations;` (expected: `6`, `f`).
-
-After applying `0006` on an existing install, run the nightly pipeline (new metrics, rolling volatility, benchmark drawdown/risk series, `fund_period_ranks`), `amfi_disclosures` (fills `industry_aum_quarterly` when it is empty) and `monthly_analytics --full` (month-end peer ranks, per-stock style weights, price-aware turnover, contributors).
+Check the applied version with `SELECT version, dirty FROM schema_migrations;` (expected: `3`, `f`).
 
 ---
 

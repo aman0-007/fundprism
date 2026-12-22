@@ -8,8 +8,8 @@ from repositories.benchmark_repo import (
 
 logger = get_logger(__name__)
 
-# Mappings created by rules (or by the pre-0003 ILIKE mapping, recorded as NULL source) may be
-# replaced or cleared; nothing else is touched.
+# Mappings created by rules (or schemes with no recorded mapping source) may be replaced or
+# cleared; nothing else is touched.
 _RULE_SOURCES = {None, "CATEGORY_RULE", "PASSIVE_RULE", "OFFICIAL"}
 
 
