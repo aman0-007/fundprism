@@ -1,5 +1,5 @@
 .PHONY: up down build logs migrate-up migrate-down run-worker run-holdings \
-        db-shell flush-cache reset-db bootstrap-prod lint test
+        db-shell flush-cache reset-db bootstrap-prod lint test openapi
 
 -include .env
 export
@@ -62,3 +62,10 @@ lint:
 test:
 	docker compose --profile tools run --rm worker pytest
 	docker compose exec api pytest
+
+openapi:
+	@mkdir -p docs
+	docker compose exec -T api python -m scripts.export_openapi json > docs/openapi.json
+	docker compose exec -T api python -m scripts.export_openapi yaml > docs/openapi.yaml
+	docker compose exec -T api python -m scripts.export_openapi html > docs/swagger.html
+	@echo "Wrote docs/openapi.json, docs/openapi.yaml, docs/swagger.html"
