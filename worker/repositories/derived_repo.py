@@ -10,6 +10,7 @@ from typing import Any
 
 import pandas as pd
 
+from calculators.sampling import complete_months
 from core.db import get_connection
 from domain.benchmarks import ProxyCandidate
 
@@ -118,7 +119,10 @@ def load_monthly_risk_free_pct() -> pd.Series:
 # --- Factor returns ---------------------------------------------------------------------
 
 def load_index_monthly_returns() -> pd.DataFrame:
-    """Monthly returns (%) of every benchmark, columns = benchmark code."""
+    """
+    Monthly returns (%) of every benchmark, columns = benchmark code. The running calendar
+    month is left out: it has no month end yet.
+    """
     rows = _fetch(
         """
         SELECT DISTINCT ON (b.code, date_trunc('month', h.price_date))
@@ -135,6 +139,7 @@ def load_index_monthly_returns() -> pd.DataFrame:
     frame["month_end"] = pd.to_datetime(frame["month_end"])
     frame["close_value"] = frame["close_value"].astype(float)
     levels = frame.pivot_table(index="month_end", columns="code", values="close_value")
+    levels = complete_months(levels.sort_index(), date.today())
     return levels.pct_change(fill_method=None) * 100.0
 
 

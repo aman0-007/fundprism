@@ -10,6 +10,7 @@ from calculators.attribution import AttributionResult
 from calculators.factors import FactorExposure
 from calculators.peers import CategoryStatRow, PeerRankRow
 from calculators.portfolio import Holding, PortfolioStats
+from calculators.sampling import complete_months
 from core.db import get_connection
 
 # A month-end NAV older than this (days before the month end) is treated as missing.
@@ -20,7 +21,10 @@ _VALUATION_LOOKBACK_DAYS = 10
 
 # --------------------------------------------------------------------------- NAV matrices
 def load_month_end_navs(scheme_codes: list[int] | None = None) -> pd.DataFrame:
-    """Month-end NAV matrix (index = month end, columns = scheme_code) for Growth schemes."""
+    """
+    Month-end NAV matrix (index = month end, columns = scheme_code) for Growth schemes. The
+    running calendar month is left out: it has no month end yet.
+    """
     sql = """
         SELECT DISTINCT ON (n.scheme_code, date_trunc('month', n.nav_date))
             n.scheme_code,
@@ -45,7 +49,27 @@ def load_month_end_navs(scheme_codes: list[int] | None = None) -> pd.DataFrame:
     fresh = (df["month_end"] - df["nav_date"]).dt.days <= _MONTH_END_TOLERANCE_DAYS
     df = df[fresh]
     matrix = df.pivot(index="month_end", columns="scheme_code", values="nav").astype(float)
-    return matrix.sort_index()
+    return complete_months(matrix.sort_index(), date.today())
+
+
+def delete_unfinished_month_rows(today: date) -> dict[str, int]:
+    """
+    Removes derived rows dated in the running calendar month (written by older runs that
+    treated the unfinished month as complete). Imported factor returns are kept.
+    """
+    month_start = today.replace(day=1)
+    statements = {
+        "factor_returns": "DELETE FROM factor_returns WHERE return_date >= %s "
+                          "AND source LIKE 'DERIVED%%';",
+        "fund_peer_ranks": "DELETE FROM fund_peer_ranks WHERE period_end >= %s;",
+        "category_return_stats": "DELETE FROM category_return_stats WHERE period_end >= %s;",
+    }
+    removed: dict[str, int] = {}
+    with get_connection() as conn, conn.cursor() as cur:
+        for table, sql in statements.items():
+            cur.execute(sql, (month_start,))
+            removed[table] = cur.rowcount
+    return removed
 
 
 def load_peer_universe() -> pd.DataFrame:

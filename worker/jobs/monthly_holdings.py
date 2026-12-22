@@ -7,7 +7,7 @@ from core.cache import clear_api_cache
 from core.job_tracking import track_job
 from ingest.holdings_client import fetch_scheme_holdings
 from repositories.fund_repo import get_active_growth_scheme_codes
-from repositories.holdings_repo import update_fund_aum_and_ter, upsert_fund_holdings
+from repositories.holdings_repo import update_fund_aum, upsert_fund_holdings
 from repositories.reference_repo import upsert_fund_facts
 from services.derived_reference import refresh_derived_security_data
 from services.portfolio_analytics import refresh_portfolio_stats
@@ -46,7 +46,7 @@ def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
         for code in codes:
             result = fetch_scheme_holdings(code)
             if result:
-                update_fund_aum_and_ter(code, result["aum_cr"], result["ber_pct"])
+                update_fund_aum(code, result["aum_cr"])
                 _record_monthly_facts(result)
                 inserted = upsert_fund_holdings(result["holdings"])
                 if inserted > 0:

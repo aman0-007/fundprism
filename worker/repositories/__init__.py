@@ -1,5 +1,5 @@
 from repositories.fund_repo import get_active_funds, get_active_growth_scheme_codes, upsert_funds
-from repositories.holdings_repo import update_fund_aum_and_ter, upsert_fund_holdings
+from repositories.holdings_repo import update_fund_aum, upsert_fund_holdings
 from repositories.metrics_repo import upsert_chart_series, upsert_fund_metrics
 from repositories.nav_repo import (
     get_benchmark_series,
@@ -22,6 +22,6 @@ __all__ = [
     "get_benchmark_series",
     "upsert_fund_metrics",
     "upsert_chart_series",
-    "update_fund_aum_and_ter",
+    "update_fund_aum",
     "upsert_fund_holdings",
 ]

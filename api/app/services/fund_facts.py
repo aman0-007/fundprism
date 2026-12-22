@@ -250,7 +250,7 @@ def build_profile(scheme_code: int) -> dict[str, Any] | None:
             ),
         },
         "costs": {
-            "ter_pct": own_costs.get("ter_pct", p["ber_pct"]),
+            "ter_pct": own_costs.get("ter_pct"),
             "ter_as_of_date": own_costs.get("ter_as_of_date"),
             "ter_source": own_costs.get("ter_source"),
             "base_expense_ratio_pct": p["ber_pct"],

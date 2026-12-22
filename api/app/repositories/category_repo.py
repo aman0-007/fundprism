@@ -33,6 +33,7 @@ def get_calendar_rank_matrix(
         JOIN funds f ON f.scheme_code = r.scheme_code
         WHERE r.metric = 'CAL_YEAR' AND r.sebi_category = %s AND r.plan_type = %s
           AND EXTRACT(YEAR FROM r.period_end) >= %s
+          AND r.period_end < CURRENT_DATE  -- full calendar years only
         ORDER BY f.scheme_name, year;
         """,
         (sebi_category, plan_type, from_year),
@@ -47,6 +48,7 @@ def get_category_stat_history(
         SELECT period_end, peer_count, mean_pct, median_pct, p25_pct, p75_pct
         FROM category_return_stats
         WHERE sebi_category = %s AND plan_type = %s AND metric = %s
+          AND period_end < CURRENT_DATE  -- completed periods only
         ORDER BY period_end;
         """,
         (sebi_category, plan_type, metric),

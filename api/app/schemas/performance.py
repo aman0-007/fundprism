@@ -32,7 +32,7 @@ class RollingComparison(BaseModel):
     fund: list[DatedValue] = []
     benchmark: list[DatedValue] = []
     category_median: list[DatedValue] = Field(
-        default_factory=list, description="Quarter-end category median (same plan type)"
+        default_factory=list, description="Month-end category median (same plan type)"
     )
 
 
@@ -97,9 +97,9 @@ class PeerComparisonResponse(BaseModel):
     plan_type: str | None = None
     as_of_date: date | None = None
     source: str = "AMFI / MFapi.in (computed nightly)"
-    peer_count: int
+    peer_count: int = Field(description="Funds in the category and plan type (not `limit`)")
     category_median: dict[str, float | None] = Field(
-        default_factory=dict, description="Median of each metric across the peers"
+        default_factory=dict, description="Median of each metric across the whole category"
     )
     peers: list[PeerItem] = []
 
@@ -122,7 +122,7 @@ class PeerRankHistoryResponse(BaseModel):
     source: str = "AMFI / MFapi.in (computed monthly)"
     as_of_date: date | None = None
     points: list[PeerRankPoint] = Field(
-        default_factory=list, description="Trailing-return ranks at quarter ends"
+        default_factory=list, description="Trailing-return ranks at every completed month end"
     )
     calendar_years: list[PeerRankPoint] = Field(
         default_factory=list, description="Calendar-year ranks (period_end = 31 Dec)"

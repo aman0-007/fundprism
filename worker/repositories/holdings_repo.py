@@ -33,20 +33,13 @@ def upsert_fund_holdings(rows: list[dict[str, Any]]) -> int:
     return len(rows)
 
 
-def update_fund_aum_and_ter(
-    scheme_code: int,
-    aum_cr: float | None,
-    ber_pct: float | None,
-) -> None:
-    if aum_cr is None and ber_pct is None:
-        return
-
-    sql = """
-        UPDATE funds
-        SET
-            aum_cr = COALESCE(%s, aum_cr),
-            ber_pct = COALESCE(%s, ber_pct)
-        WHERE scheme_code = %s;
+def update_fund_aum(scheme_code: int, aum_cr: float | None) -> None:
     """
+    Sets the AUM snapshot from the holdings provider. Expense ratios are not written here:
+    AMFI's TER disclosure is the source of ``funds.ber_pct`` / ``total_cost_pct``.
+    """
+    if aum_cr is None:
+        return
+    sql = "UPDATE funds SET aum_cr = %s WHERE scheme_code = %s;"
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute(sql, (aum_cr, ber_pct, scheme_code))
+        cur.execute(sql, (aum_cr, scheme_code))

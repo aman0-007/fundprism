@@ -3,7 +3,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Query
 
 from app.core.cache import cache_key
-from app.repositories import benchmark_repo, tools_repo
+from app.repositories import benchmark_repo, portfolio_repo, tools_repo
 from app.repositories.common import LONG_PERIOD_PATTERN, effective_period, window_start
 from app.routes.common import EndDate, StartDate, cached_model, check_range
 from app.schemas.tools import (
@@ -61,13 +61,62 @@ def _parse_codes(raw: str, name: str, low: int, high: int) -> list[int]:
     return unique
 
 
+def simulate_investment(rows: list[dict], mode: str, amount: float) -> dict:
+    """
+    Units bought on the first NAV (LUMPSUM) or on the first NAV of each month (SIP), valued
+    on the last NAV. The series always ends with a point on the valuation date.
+    """
+    cashflows: list[tuple[date, float]] = []
+    series: list[BacktestPoint] = []
+    units = 0.0
+    total_invested = 0.0
+
+    if mode == "LUMPSUM":
+        units = amount / float(rows[0]["nav"])
+        total_invested = amount
+        cashflows.append((rows[0]["nav_date"], -amount))
+        for idx, r in enumerate(rows):
+            if idx % 5 == 0:
+                series.append(BacktestPoint(nav_date=r["nav_date"],
+                                            invested=round(total_invested, 2),
+                                            value=round(units * float(r["nav"]), 2)))
+    else:
+        seen_months: set[tuple[int, int]] = set()
+        for r in rows:
+            dt: date = r["nav_date"]
+            nav = float(r["nav"])
+            if (dt.year, dt.month) in seen_months:
+                continue
+            seen_months.add((dt.year, dt.month))
+            units += amount / nav
+            total_invested += amount
+            cashflows.append((dt, -amount))
+            series.append(BacktestPoint(nav_date=dt, invested=round(total_invested, 2),
+                                        value=round(units * nav, 2)))
+
+    final_date = rows[-1]["nav_date"]
+    final_val = round(units * float(rows[-1]["nav"]), 2)
+    if not series or series[-1].nav_date != final_date:
+        series.append(BacktestPoint(nav_date=final_date, invested=round(total_invested, 2),
+                                    value=final_val))
+    cashflows.append((final_date, final_val))
+    return {
+        "total_invested": round(total_invested, 2),
+        "current_value": final_val,
+        "absolute_return_pct": round(((final_val / total_invested) - 1.0) * 100.0, 2),
+        "xirr_pct": _compute_xirr(cashflows),
+        "series": series,
+    }
+
+
 @router.get(
     "/overlap",
     response_model=OverlapResponse,
     summary="Common holdings and overlap % of two funds (latest disclosures)",
     description=(
         "Overlap = sum over common holdings of min(weight_a, weight_b). By default only equity "
-        "securities are compared; cash, TREPS and other non-ISIN lines are excluded."
+        "securities are compared; cash, TREPS and other non-ISIN lines are excluded. A plan "
+        "without its own disclosure uses its sibling plan's portfolio."
     ),
 )
 def portfolio_overlap(
@@ -96,19 +145,19 @@ def _overlap(scheme_a: int, scheme_b: int, include_non_equity: bool) -> OverlapR
             detail=f"Scheme(s) not found: {', '.join(missing_funds)}",
         )
 
-    as_of_a = tools_repo.get_holdings_as_of(scheme_a)
-    as_of_b = tools_repo.get_holdings_as_of(scheme_b)
+    # All plans of a fund share one portfolio: use the sibling plan's disclosure if needed.
+    port_a = portfolio_repo.resolve_portfolio_scheme(scheme_a)
+    port_b = portfolio_repo.resolve_portfolio_scheme(scheme_b)
+    as_of_a = tools_repo.get_holdings_as_of(port_a) if port_a else None
+    as_of_b = tools_repo.get_holdings_as_of(port_b) if port_b else None
     if as_of_a is None or as_of_b is None:
         no_holdings = [str(c) for c, d in ((scheme_a, as_of_a), (scheme_b, as_of_b)) if d is None]
         raise HTTPException(
             status_code=404,
-            detail=(
-                f"Holdings unavailable for scheme(s): {', '.join(no_holdings)} "
-                "(currently synced for Direct Growth schemes only)"
-            ),
+            detail=f"Holdings unavailable for scheme(s): {', '.join(no_holdings)}",
         )
 
-    rows = tools_repo.get_portfolio_overlap(scheme_a, scheme_b, include_non_equity)
+    rows = tools_repo.get_portfolio_overlap(port_a, port_b, include_non_equity)
     stocks = [OverlapStock(**r) for r in rows]
     total_overlap = round(sum(s.overlap_pct for s in stocks), 2)
 
@@ -127,6 +176,7 @@ def _overlap(scheme_a: int, scheme_b: int, include_non_equity: bool) -> OverlapR
     "/overlap-matrix",
     response_model=OverlapMatrixResponse,
     summary="Pairwise equity overlap % for 2-10 funds (latest disclosures)",
+    description="A plan without its own disclosure uses its sibling plan's portfolio.",
 )
 def overlap_matrix(
     scheme_codes: str = Query(..., description="Comma-separated AMFI scheme codes (2 to 10)"),
@@ -134,7 +184,12 @@ def overlap_matrix(
     codes = _parse_codes(scheme_codes, "scheme_codes", 2, 10)
 
     def load() -> OverlapMatrixResponse:
-        holdings = tools_repo.get_latest_equity_weights(codes)
+        # All plans of a fund share one portfolio: use the sibling plan's disclosure if needed.
+        portfolio_of = {c: portfolio_repo.resolve_portfolio_scheme(c) for c in codes}
+        by_portfolio = tools_repo.get_latest_equity_weights(
+            sorted({p for p in portfolio_of.values() if p is not None})
+        )
+        holdings = {c: by_portfolio.get(p, {}) for c, p in portfolio_of.items() if p}
         n = len(codes)
         matrix: list[list[float | None]] = [[None] * n for _ in range(n)]
         counts = [[0] * n for _ in range(n)]
@@ -155,7 +210,7 @@ def overlap_matrix(
         )
 
     return cached_model(
-        cache_key("overlap-matrix", ",".join(map(str, sorted(codes)))),
+        cache_key("overlap-matrix", ",".join(map(str, codes))),  # order matters
         OverlapMatrixResponse,
         load,
         should_cache=lambda r: any(d is not None for d in r.as_of_dates),
@@ -191,62 +246,15 @@ def backtest(
             detail=f"Insufficient NAV data for scheme {scheme_code} in selected range",
         )
 
-    cashflows: list[tuple[date, float]] = []
-    series: list[BacktestPoint] = []
-    units = 0.0
-    total_invested = 0.0
-
-    if mode == "LUMPSUM":
-        first_nav = float(rows[0]["nav"])
-        units = amount / first_nav
-        total_invested = amount
-        cashflows.append((rows[0]["nav_date"], -amount))
-        for idx, r in enumerate(rows):
-            if idx % 5 == 0 or idx == len(rows) - 1:
-                series.append(
-                    BacktestPoint(
-                        nav_date=r["nav_date"],
-                        invested=round(total_invested, 2),
-                        value=round(units * float(r["nav"]), 2),
-                    )
-                )
-    else:
-        seen_months: set[tuple[int, int]] = set()
-        for r in rows:
-            dt: date = r["nav_date"]
-            nav = float(r["nav"])
-            ym = (dt.year, dt.month)
-            if ym not in seen_months:
-                seen_months.add(ym)
-                units += amount / nav
-                total_invested += amount
-                cashflows.append((dt, -amount))
-                series.append(
-                    BacktestPoint(
-                        nav_date=dt,
-                        invested=round(total_invested, 2),
-                        value=round(units * nav, 2),
-                    )
-                )
-
+    result = simulate_investment(rows, mode, amount)
     final_date = rows[-1]["nav_date"]
-    final_val = round(units * float(rows[-1]["nav"]), 2)
-    cashflows.append((final_date, final_val))
-
-    abs_return = round(((final_val / total_invested) - 1.0) * 100.0, 2)
-    xirr = _compute_xirr(cashflows)
-
     return BacktestResponse(
         scheme_code=scheme_code,
         mode=mode,
         start_date=rows[0]["nav_date"],
         end_date=final_date,
         as_of_date=final_date,
-        total_invested=round(total_invested, 2),
-        current_value=final_val,
-        absolute_return_pct=abs_return,
-        xirr_pct=xirr,
-        series=series,
+        **result,
     )
 
 
@@ -303,8 +311,8 @@ def correlation(
 
     return cached_model(
         cache_key(
-            "corr", ",".join(map(str, sorted(codes))), period,
-            ",".join(map(str, sorted(bench_ids))), start_date, end_date,
+            "corr", ",".join(map(str, codes)), period,  # rows follow the requested order
+            ",".join(map(str, bench_ids)), start_date, end_date,
         ),
         CorrelationResponse,
         load,

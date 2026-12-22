@@ -75,11 +75,14 @@ def get_profile(scheme_code: int) -> dict[str, Any] | None:
 
 
 def get_plan_costs(parent_fund_id: str) -> list[dict[str, Any]]:
-    """Latest reported expense ratio per plan of a fund (Growth options)."""
+    """
+    Latest total expense ratio per plan of a fund (Growth options). ``ter_pct`` is null when
+    no total TER is known: the base expense ratio is a different figure and never stands in.
+    """
     return fetch_all(
         """
         SELECT f.scheme_code, f.plan_type,
-               COALESCE(ff.ter_pct, f.ber_pct) AS ter_pct,
+               ff.ter_pct,
                ff.as_of_date AS ter_as_of_date, ff.ter_source, ff.turnover_pct
         FROM funds f
         LEFT JOIN LATERAL (

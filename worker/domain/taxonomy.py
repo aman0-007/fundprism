@@ -140,12 +140,23 @@ def classify_category(raw_category: str) -> CategoryInfo:
     return CategoryInfo("Other Scheme", "OTHER")
 
 
+# Listed non-equity ETFs: long term after 12 months (Finance (No. 2) Act 2024).
+_LISTED_NON_EQUITY = {"Gold ETF", "Silver ETF", "Overseas ETF"}
+
+
 def derive_tax_treatment(info: CategoryInfo) -> str | None:
-    """EQUITY / DEBT_SLAB when unambiguous from the category, otherwise None."""
+    """
+    EQUITY / DEBT_SLAB / OVERSEAS_FOF / LISTED_NON_EQUITY when unambiguous from the
+    category, otherwise None (the treatment depends on what the fund holds).
+    """
     if info.sebi_category in _EQUITY_TAXED:
         return "EQUITY"
     if info.category_group == "DEBT" or info.sebi_category in {"Index Fund - Debt", "Debt ETF"}:
         return "DEBT_SLAB"
+    if info.sebi_category == "FoF Overseas":
+        return "OVERSEAS_FOF"
+    if info.sebi_category in _LISTED_NON_EQUITY:
+        return "LISTED_NON_EQUITY"
     return None
 
 

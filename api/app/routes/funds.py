@@ -4,8 +4,8 @@ from typing import Any
 from fastapi import APIRouter, Query
 
 from app.core.cache import cache_key
-from app.repositories import benchmark_repo, fund_repo, performance_repo
-from app.repositories.common import effective_period
+from app.repositories import benchmark_repo, fund_repo, performance_repo, portfolio_repo
+from app.repositories.common import effective_period, window_start
 from app.routes.common import (
     NOT_FOUND,
     EndDate,
@@ -108,8 +108,10 @@ def get_fund_nav(
     response_model=FundAnalyticsResponse,
     summary="VaR/CVaR, rolling volatility, drawdown episodes, stress tests, return distribution",
     description=(
-        "Stress scenarios include the benchmark's return over the same window when the fund "
-        "has a mapped benchmark. The 2008 window needs pre-2013 history (Regular plans)."
+        "`period` applies to VaR/CVaR, rolling volatility and the return distribution only. "
+        "Stress scenarios and drawdown episodes always use the full NAV history. Stress "
+        "scenarios include the benchmark's return over the same window when the fund has a "
+        "mapped benchmark. The 2008 window needs pre-2013 history (Regular plans)."
     ),
     responses=NOT_FOUND,
 )
@@ -117,11 +119,13 @@ def get_fund_analytics(
     scheme_code: SchemeCode, period: LongPeriod = "MAX"
 ) -> FundAnalyticsResponse:
     def load() -> FundAnalyticsResponse:
-        rows = fund_repo.get_nav_history(scheme_code, period=period)
-        if not rows:
+        full = fund_repo.get_nav_history(scheme_code, period="MAX")
+        if not full:
             raise not_found(f"No NAV history for scheme {scheme_code}")
-        benchmark, bench_points = _benchmark_for(scheme_code, rows[0]["nav_date"])
-        computed = compute_fund_analytics(rows, bench_points)
+        start = window_start(full[-1]["nav_date"], period)
+        rows = [r for r in full if start is None or r["nav_date"] >= start]
+        benchmark, bench_points = _benchmark_for(scheme_code, full[0]["nav_date"])
+        computed = compute_fund_analytics(rows, bench_points, full_rows=full)
         return FundAnalyticsResponse(
             scheme_code=scheme_code, period=period, benchmark=benchmark, **computed
         )
@@ -150,14 +154,19 @@ def _benchmark_for(
     "/{scheme_code}/holdings",
     response_model=list[HoldingItem],
     summary="Portfolio holdings of the latest (or a given) disclosure",
-    description="Use `/holdings/dates` to list available disclosure dates.",
+    description="Use `/holdings/dates` to list available disclosure dates. All plans of a fund "
+                "share one portfolio: when this scheme has no disclosure of its own, the sibling "
+                "plan's disclosure is used. Empty security fields are filled from the security "
+                "master.",
 )
 def get_fund_holdings(
     scheme_code: SchemeCode,
     as_of: date | None = Query(None, description="Snapshot on/before this date"),
 ) -> list[HoldingItem]:
-    return cached_list(
-        cache_key("holdings", scheme_code, as_of),
-        HoldingItem,
-        lambda: [HoldingItem(**r) for r in fund_repo.get_latest_holdings(scheme_code, as_of)],
-    )
+    def load() -> list[HoldingItem]:
+        portfolio_code = portfolio_repo.resolve_portfolio_scheme(scheme_code)
+        if portfolio_code is None:
+            return []
+        return [HoldingItem(**r) for r in fund_repo.get_latest_holdings(portfolio_code, as_of)]
+
+    return cached_list(cache_key("holdings", scheme_code, as_of), HoldingItem, load)

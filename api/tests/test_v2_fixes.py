@@ -1,0 +1,165 @@
+"""Tests for the v2 corrections (backend_changes.md, section 3)."""
+
+from datetime import date, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core import cache
+from app.main import app
+from app.repositories import performance_repo, portfolio_repo, tools_repo
+from app.routes.tools import simulate_investment
+from app.services import fund_facts, performance
+from app.services.analytics import compute_fund_analytics
+from app.services.tax_rules import tax_rules_for
+
+# Present in both the full and the limited (5-AMC) bootstrap; see BACKEND_GUIDE.md.
+FUND = 118989  # HDFC Mid Cap Fund - Direct Growth
+
+
+class FakeRedis:
+    def __init__(self) -> None:
+        self.store: dict[str, str] = {}
+
+    def get(self, key: str) -> str | None:
+        return self.store.get(key)
+
+    def setex(self, key: str, _ttl: int, value: str) -> None:
+        self.store[key] = value
+
+
+def _peer_rows(n: int) -> list[dict]:
+    rows = []
+    for i in range(n):
+        row = {c: None for c in performance_repo.PEER_METRIC_COLUMNS}
+        row.update(scheme_code=i + 1, scheme_name=f"F{i}", amc_name="A", aum_cr=None,
+                   as_of_date=date(2026, 12, 19), rn=i + 1, ret_3y=float(100 - i),
+                   ret_1y=float(i))
+        rows.append(row)
+    return rows
+
+
+def test_f1_peer_median_uses_whole_category(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = _peer_rows(100)
+    monkeypatch.setattr(performance_repo, "get_fund_context", lambda _c: {
+        "sebi_category": "Flexi Cap Fund", "plan_type": "DIRECT"})
+    monkeypatch.setattr(performance_repo, "get_category_peer_metrics", lambda *_a: rows)
+    small = performance.build_peer_comparison(50, 10)
+    large = performance.build_peer_comparison(50, 500)
+    assert small["category_median"] == large["category_median"]
+    assert small["peer_count"] == large["peer_count"] == 100
+    assert small["category_median"]["ret_1y"] == 49.5
+    assert len(small["peers"]) == 11 and small["peers"][-1]["is_self"]  # top 10 + self
+    assert len(large["peers"]) == 100
+
+
+def test_f2_sip_series_ends_on_valuation_date() -> None:
+    start = date(2024, 1, 1)
+    rows = [{"nav_date": start + timedelta(days=i), "nav": 10.0 + i * 0.01}
+            for i in range(0, 200) if (start + timedelta(days=i)).weekday() < 5]
+    for mode in ("SIP", "LUMPSUM"):
+        result = simulate_investment(rows, mode, 1000.0)
+        last = result["series"][-1]
+        assert last.nav_date == rows[-1]["nav_date"]
+        assert last.value == result["current_value"]
+        assert last.invested == result["total_invested"]
+
+
+def test_f3_matrix_order_survives_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeRedis()
+    monkeypatch.setattr(cache, "get_redis", lambda: fake)
+    monkeypatch.setattr(portfolio_repo, "resolve_portfolio_scheme", lambda c: c)
+    weights = {1: {"as_of_date": date(2026, 11, 30), "weights": {"X": 10.0, "Y": 5.0}},
+               2: {"as_of_date": date(2026, 10, 31), "weights": {"X": 4.0}}}
+    monkeypatch.setattr(tools_repo, "get_latest_equity_weights",
+                        lambda codes: {c: weights[c] for c in codes})
+    client = TestClient(app)
+    first = client.get("/api/v1/tools/overlap-matrix", params={"scheme_codes": "1,2"}).json()
+    second = client.get("/api/v1/tools/overlap-matrix", params={"scheme_codes": "2,1"}).json()
+    assert len(fake.store) == 2
+    assert first["scheme_codes"] == [1, 2] and second["scheme_codes"] == [2, 1]
+    assert first["as_of_dates"] == ["2026-11-30", "2026-10-31"]
+    assert second["as_of_dates"] == ["2026-10-31", "2026-11-30"]
+    assert first["matrix"][0][0] == 15.0 and second["matrix"][0][0] == 4.0
+
+
+def _crash_rows() -> list[dict]:
+    """Daily NAVs 2019-2026 with a 30% fall in Feb-Mar 2020."""
+    rows, nav, d = [], 100.0, date(2019, 1, 1)
+    while d <= date(2026, 12, 18):
+        if d.weekday() < 5:
+            if date(2020, 2, 20) <= d <= date(2020, 3, 23):
+                nav *= 0.985
+            else:
+                nav *= 1.0004
+            rows.append({"nav_date": d, "nav": nav})
+        d += timedelta(days=1)
+    return rows
+
+
+def test_f5_short_period_keeps_old_crashes() -> None:
+    full = _crash_rows()
+    three_years = [r for r in full if r["nav_date"] >= date(2023, 12, 18)]
+    short = compute_fund_analytics(three_years, full_rows=full)
+    maximum = compute_fund_analytics(full)
+    covid = next(s for s in short["stress_scenarios"] if s["name"].startswith("COVID"))
+    assert covid["available"]
+    assert covid == next(s for s in maximum["stress_scenarios"]
+                         if s["name"].startswith("COVID"))
+    assert short["drawdown_episodes"] == maximum["drawdown_episodes"]
+    assert short["return_distribution"]["observations"] < (
+        maximum["return_distribution"]["observations"])
+
+
+def test_f9_tax_text_and_new_treatments() -> None:
+    assert "more than 65% in debt and money market" in tax_rules_for("DEBT_SLAB")["notes"]
+    fof = tax_rules_for("OVERSEAS_FOF")
+    assert (fof["long_term_after_months"], fof["ltcg_rate_pct"], fof["stcg_rate_pct"]) == (
+        24, 12.5, None)
+    etf = tax_rules_for("LISTED_NON_EQUITY")
+    assert (etf["long_term_after_months"], etf["ltcg_rate_pct"], etf["stcg_rate_pct"]) == (
+        12, 12.5, None)
+    assert tax_rules_for("EQUITY")["stcg_rate_pct"] == 20.0  # rates unchanged
+    unknown = tax_rules_for(None)
+    assert unknown.get("long_term_after_months") is None
+    assert unknown["notes"] == "Depends on what the fund holds"
+
+
+def test_f11_profile_never_shows_base_ratio_as_ter(monkeypatch: pytest.MonkeyPatch) -> None:
+    profile = {
+        "scheme_code": 1, "scheme_name": "X", "parent_fund_id": "P", "amc_name": "A",
+        "sebi_category": None, "category_group": None, "plan_type": "DIRECT",
+        "riskometer": None, "official_benchmark": None, "benchmark_id": None,
+        "benchmark_source": None, "launch_date": None, "first_nav_date": None,
+        "merged_into_scheme_code": None, "is_active": True, "tax_treatment": None,
+        "lock_in_years": None, "min_sip_amount": None, "min_lumpsum_amount": None,
+        "ber_pct": 0.55, "exit_load_text": None, "exit_load_pct": None, "exit_load_days": None,
+        "sid_url": None, "kim_url": None, "profile_source": None,
+    }
+    monkeypatch.setattr(fund_facts.facts_repo, "get_profile", lambda _c: profile)
+    monkeypatch.setattr(fund_facts.facts_repo, "get_plan_costs", lambda _p: [
+        {"plan_type": "DIRECT", "ter_pct": None, "ter_as_of_date": None, "ter_source": None,
+         "turnover_pct": None}])
+    monkeypatch.setattr(fund_facts, "build_amc_summary", lambda _a: None)
+    costs = fund_facts.build_profile(1)["costs"]
+    assert costs["ter_pct"] is None
+
+
+def test_f12_cors_without_credentials() -> None:
+    resp = TestClient(app).get("/openapi.json", headers={"Origin": "https://example.org"})
+    assert resp.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-credentials" not in resp.headers
+
+
+def test_f10_regular_plan_uses_direct_holdings() -> None:
+    with TestClient(app) as client:
+        variants = client.get(f"/api/v1/funds/{FUND}").json()["variants"]
+        regular = next(v["scheme_code"] for v in variants
+                       if v["plan_type"] == "REGULAR" and v["option_type"] == "GROWTH")
+        direct = client.get(f"/api/v1/funds/{FUND}/holdings").json()
+        assert direct, "expected holdings for the Direct plan"
+        assert client.get(f"/api/v1/funds/{regular}/holdings").json() == direct
+        overlap = client.get("/api/v1/tools/overlap",
+                             params={"scheme_a": regular, "scheme_b": FUND})
+        assert overlap.status_code == 200
+        assert overlap.json()["common_stocks_count"] > 0

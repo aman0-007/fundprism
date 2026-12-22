@@ -102,7 +102,11 @@ class ManagersResponse(BaseModel):
 
 
 class TaxRules(BaseModel):
-    treatment: str | None = Field(None, description="EQUITY / DEBT_SLAB / HYBRID_NON_EQUITY")
+    treatment: str | None = Field(
+        None,
+        description="EQUITY / DEBT_SLAB / HYBRID_NON_EQUITY / OVERSEAS_FOF / LISTED_NON_EQUITY; "
+                    "null = depends on what the fund holds",
+    )
     long_term_after_months: int | None = None
     ltcg_rate_pct: float | None = None
     stcg_rate_pct: float | None = Field(None, description="None = taxed at slab rate")

@@ -123,13 +123,10 @@ def _rank_frame(
 
 
 def _select_periods(frame: pd.DataFrame, since: pd.Timestamp | None) -> pd.DataFrame:
-    """Keeps quarter ends plus the latest month end (on or after ``since``)."""
-    if frame.empty:
+    """Keeps every month end on or after ``since``."""
+    if frame.empty or since is None:
         return frame
-    keep = frame.index.month.isin([3, 6, 9, 12]) | (frame.index == frame.index[-1])
-    if since is not None:
-        keep &= frame.index >= since
-    return frame[keep]
+    return frame[frame.index >= since]
 
 
 def compute_peer_ranks(
@@ -141,7 +138,8 @@ def compute_peer_ranks(
     """
     ``meta`` is indexed by scheme_code with columns ``sebi_category`` and ``plan_type``.
     Returns peer ranks for full calendar years and for trailing 1Y/3Y/5Y returns at every
-    quarter end (plus the latest month end), limited to periods on/after ``since``.
+    month end, limited to periods on/after ``since``. ``month_end_nav`` must hold completed
+    months only (see ``calculators.sampling.complete_months``).
     """
     if month_end_nav.empty:
         return [], []

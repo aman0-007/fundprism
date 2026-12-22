@@ -154,18 +154,31 @@ def get_nav_history(
 
 
 def get_latest_holdings(scheme_code: int, as_of: date | None = None) -> list[dict[str, Any]]:
-    """Holdings of the latest snapshot (or of the snapshot on/before ``as_of``)."""
+    """
+    Holdings of the latest snapshot (or of the snapshot on/before ``as_of``) of
+    ``scheme_code``, which must be the scheme that discloses the portfolio (see
+    ``portfolio_repo.resolve_portfolio_scheme``). Empty security fields are filled from
+    ``security_master``.
+    """
     sql = """
-        SELECT as_of_date, stock_isin, stock_name, asset_class, sector, market_cap, weight_pct,
-               industry, issuer, credit_rating, maturity_date, ytm_pct
-        FROM fund_holdings
-        WHERE scheme_code = %(code)s
-          AND as_of_date = (
+        SELECT h.as_of_date, h.stock_isin, h.stock_name, h.asset_class,
+               COALESCE(h.sector, m.sector) AS sector,
+               COALESCE(h.market_cap, m.market_cap_class) AS market_cap,
+               h.weight_pct,
+               COALESCE(h.industry, m.industry) AS industry,
+               COALESCE(h.issuer, m.issuer) AS issuer,
+               COALESCE(h.credit_rating, m.credit_rating) AS credit_rating,
+               COALESCE(h.maturity_date, m.maturity_date) AS maturity_date,
+               h.ytm_pct
+        FROM fund_holdings h
+        LEFT JOIN security_master m ON m.isin = h.stock_isin
+        WHERE h.scheme_code = %(code)s
+          AND h.as_of_date = (
               SELECT MAX(as_of_date) FROM fund_holdings
               WHERE scheme_code = %(code)s
                 AND (%(as_of)s::date IS NULL OR as_of_date <= %(as_of)s::date)
           )
-        ORDER BY weight_pct DESC;
+        ORDER BY h.weight_pct DESC;
     """
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(sql, {"code": scheme_code, "as_of": as_of})

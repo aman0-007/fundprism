@@ -19,6 +19,7 @@ from core import close_pool, get_logger, get_settings
 from core.cache import clear_api_cache
 from core.job_tracking import track_job
 from repositories.analytics_repo import (
+    delete_unfinished_month_rows,
     list_attribution_candidates,
     list_holding_snapshots,
     load_benchmark_constituents,
@@ -155,6 +156,7 @@ def run_monthly_analytics(steps: tuple[str, ...] = ALL_STEPS, full: bool = False
     since = _since(full)
     logger.info("=== Monthly Analytics Started (steps=%s, since=%s) ===", ",".join(steps), since)
     with track_job("monthly_analytics") as run:
+        run.record("unfinished_month_rows_removed", delete_unfinished_month_rows(date.today()))
         month_end_nav = (
             load_month_end_navs() if {"peers", "factors"} & set(steps) else pd.DataFrame()
         )

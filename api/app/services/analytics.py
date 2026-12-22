@@ -286,21 +286,29 @@ def _return_distribution(monthly_vals: list[float], n_bins: int = 20) -> dict[st
 def compute_fund_analytics(
     rows: list[dict[str, Any]],
     benchmark_points: list[tuple[date, float]] | None = None,
+    full_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
-    VaR/CVaR, rolling volatility, drawdown episodes, stress scenarios (with the benchmark's
-    return over the same windows when ``benchmark_points`` is given) and the monthly return
-    distribution.
+    VaR/CVaR, rolling volatility and the monthly return distribution over ``rows`` (the
+    requested period); drawdown episodes and stress scenarios (with the benchmark's return
+    over the same windows when ``benchmark_points`` is given) over ``full_rows``, the full
+    NAV history (defaults to ``rows``), so old crashes never drop out of a short period.
     """
     points = [(r["nav_date"], float(r["nav"])) for r in rows if float(r["nav"]) > 0]
+    full_points = (
+        points if full_rows is None
+        else [(r["nav_date"], float(r["nav"])) for r in full_rows if float(r["nav"]) > 0]
+    )
     if len(points) < 2:
         return {
             "as_of_date": points[-1][0] if points else None,
             "periods_per_year": 252,
             "var_metrics": {},
             "rolling_volatility_1y": [],
-            "drawdown_episodes": [],
-            "stress_scenarios": [],
+            "drawdown_episodes": _drawdown_episodes(full_points),
+            "stress_scenarios": (
+                _stress_scenarios(full_points, benchmark_points) if len(full_points) >= 2 else []
+            ),
             "return_distribution": None,
         }
 
@@ -341,8 +349,8 @@ def compute_fund_analytics(
         "periods_per_year": periods_per_year,
         "var_metrics": var_metrics,
         "rolling_volatility_1y": _rolling_vol_1y(daily_rets, periods_per_year),
-        "drawdown_episodes": _drawdown_episodes(points),
-        "stress_scenarios": _stress_scenarios(points, benchmark_points),
+        "drawdown_episodes": _drawdown_episodes(full_points),
+        "stress_scenarios": _stress_scenarios(full_points, benchmark_points),
         "return_distribution": _return_distribution(monthly_vals),
     }
 

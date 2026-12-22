@@ -107,7 +107,7 @@ def peers(
 @router.get(
     "/{scheme_code}/peer-ranks",
     response_model=PeerRankHistoryResponse,
-    summary="Category rank / quartile history (quarter ends) and calendar-year ranks",
+    summary="Category rank / quartile history (month ends) and calendar-year ranks",
     description="Peer groups need at least MIN_PEER_GROUP_SIZE funds (worker setting, "
                 "default 5).",
     responses=NOT_FOUND,

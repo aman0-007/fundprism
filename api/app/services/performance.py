@@ -165,28 +165,39 @@ def build_rolling_risk(scheme_code: int) -> dict[str, Any] | None:
     }
 
 
+def peer_comparison(
+    scheme_code: int, category_rows: list[dict[str, Any]], limit: int
+) -> dict[str, Any]:
+    """
+    Medians and ``peer_count`` over the whole category; ``limit`` only trims the ``peers``
+    list (the scheme itself is always kept).
+    """
+    medians: dict[str, float | None] = {}
+    for col in performance_repo.PEER_METRIC_COLUMNS:
+        values = [float(p[col]) for p in category_rows if p[col] is not None]
+        medians[col] = round(median(values), 4) if values else None
+    peers = [p for p in category_rows if p["rn"] <= limit or p["scheme_code"] == scheme_code]
+    return {
+        "as_of_date": max((p["as_of_date"] for p in category_rows if p["as_of_date"]),
+                          default=None),
+        "peer_count": len(category_rows),
+        "category_median": medians,
+        "peers": [{**p, "is_self": p["scheme_code"] == scheme_code} for p in peers],
+    }
+
+
 def build_peer_comparison(scheme_code: int, limit: int) -> dict[str, Any] | None:
     ctx = performance_repo.get_fund_context(scheme_code)
     if ctx is None:
         return None
-    peers: list[dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     if ctx["sebi_category"]:
-        peers = performance_repo.get_peer_metrics(
-            ctx["sebi_category"], ctx["plan_type"], limit, always_include=scheme_code
-        )
-    medians: dict[str, float | None] = {}
-    for col in performance_repo.PEER_METRIC_COLUMNS:
-        values = [float(p[col]) for p in peers if p[col] is not None]
-        medians[col] = round(median(values), 4) if values else None
-    as_of = max((p["as_of_date"] for p in peers if p["as_of_date"]), default=None)
+        rows = performance_repo.get_category_peer_metrics(ctx["sebi_category"], ctx["plan_type"])
     return {
         "scheme_code": scheme_code,
         "sebi_category": ctx["sebi_category"],
         "plan_type": ctx["plan_type"],
-        "as_of_date": as_of,
-        "peer_count": len(peers),
-        "category_median": medians,
-        "peers": [{**p, "is_self": p["scheme_code"] == scheme_code} for p in peers],
+        **peer_comparison(scheme_code, rows, limit),
     }
 
 

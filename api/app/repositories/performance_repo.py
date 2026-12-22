@@ -52,34 +52,30 @@ def get_category_stats(
         SELECT metric, period_end, peer_count, mean_pct, median_pct, p25_pct, p75_pct
         FROM category_return_stats
         WHERE sebi_category = %s AND plan_type = %s AND metric = ANY(%s)
+          AND period_end < CURRENT_DATE  -- completed periods only
         ORDER BY metric, period_end;
         """,
         (sebi_category, plan_type, list(metrics)),
     )
 
 
-def get_peer_metrics(
-    sebi_category: str, plan_type: str, limit: int, always_include: int | None = None
-) -> list[dict[str, Any]]:
+def get_category_peer_metrics(sebi_category: str, plan_type: str) -> list[dict[str, Any]]:
     """
-    Latest metrics of active Growth schemes in the same SEBI category and plan, best 3Y
-    return first; ``always_include`` is returned even when it falls outside ``limit``.
+    Latest metrics of every active Growth scheme in the same SEBI category and plan, best 3Y
+    return first; ``rn`` is the 1-based position in that order.
     """
     cols = ", ".join(f"m.{c}" for c in PEER_METRIC_COLUMNS)
     return fetch_all(
         f"""
-        SELECT * FROM (
-            SELECT f.scheme_code, f.scheme_name, f.amc_name, f.aum_cr, m.as_of_date, {cols},
-                   ROW_NUMBER() OVER (ORDER BY m.ret_3y DESC NULLS LAST, f.scheme_code) AS rn
-            FROM funds f
-            JOIN fund_metrics_latest m ON m.scheme_code = f.scheme_code
-            WHERE f.is_active = TRUE AND f.option_type = 'GROWTH'
-              AND f.sebi_category = %s AND f.plan_type = %s
-        ) ranked
-        WHERE rn <= %s OR scheme_code = %s
+        SELECT f.scheme_code, f.scheme_name, f.amc_name, f.aum_cr, m.as_of_date, {cols},
+               ROW_NUMBER() OVER (ORDER BY m.ret_3y DESC NULLS LAST, f.scheme_code) AS rn
+        FROM funds f
+        JOIN fund_metrics_latest m ON m.scheme_code = f.scheme_code
+        WHERE f.is_active = TRUE AND f.option_type = 'GROWTH'
+          AND f.sebi_category = %s AND f.plan_type = %s
         ORDER BY rn;
         """,
-        (sebi_category, plan_type, limit, always_include),
+        (sebi_category, plan_type),
     )
 
 
@@ -93,6 +89,7 @@ def get_peer_rank_history(scheme_code: int, metrics: tuple[str, ...]) -> list[di
           ON s.sebi_category = r.sebi_category AND s.plan_type = r.plan_type
          AND s.metric = r.metric AND s.period_end = r.period_end
         WHERE r.scheme_code = %s AND r.metric = ANY(%s)
+          AND r.period_end < CURRENT_DATE  -- completed periods only
         ORDER BY r.metric, r.period_end;
         """,
         (scheme_code, list(metrics)),

@@ -8,6 +8,15 @@ from app.repositories.common import fetch_all, window_start
 # Holdings that are not securities (cash, TREPS, receivables) carry synthetic identifiers.
 SYNTHETIC_ISIN_PREFIX = "NONISIN_"
 
+# Latest snapshot of one scheme: params (scheme_code, include_non_equity, scheme_code).
+_LATEST_SNAPSHOT_SQL = f"""
+    SELECT stock_isin, stock_name, sector, weight_pct
+    FROM fund_holdings
+    WHERE scheme_code = %s
+      AND (%s OR (asset_class = 'EQUITY' AND stock_isin NOT LIKE '{SYNTHETIC_ISIN_PREFIX}%%'))
+      AND as_of_date = (SELECT MAX(as_of_date) FROM fund_holdings WHERE scheme_code = %s)
+"""
+
 
 def get_fund_basic(scheme_code: int) -> dict[str, Any] | None:
     sql = """
@@ -32,40 +41,39 @@ def get_portfolio_overlap(
     scheme_a: int, scheme_b: int, include_non_equity: bool = False
 ) -> list[dict[str, Any]]:
     """
-    Common holdings of the latest snapshots of two schemes. By default only real securities
-    of asset class EQUITY are compared (cash/TREPS lines would otherwise "overlap").
+    Common holdings of the latest snapshots of two portfolio schemes (see
+    ``portfolio_repo.resolve_portfolio_scheme``). By default only real securities of asset
+    class EQUITY are compared (cash/TREPS lines would otherwise "overlap"). Empty name and
+    sector fields are filled from ``security_master``.
     """
-    security_filter = (
-        "" if include_non_equity
-        else f"AND asset_class = 'EQUITY' AND stock_isin NOT LIKE '{SYNTHETIC_ISIN_PREFIX}%%'"
-    )
     sql = f"""
-        WITH latest_a AS (
-            SELECT stock_isin, stock_name, sector, weight_pct
-            FROM fund_holdings
-            WHERE scheme_code = %s {security_filter}
-              AND as_of_date = (SELECT MAX(as_of_date) FROM fund_holdings WHERE scheme_code = %s)
-        ),
-        latest_b AS (
-            SELECT stock_isin, weight_pct
-            FROM fund_holdings
-            WHERE scheme_code = %s {security_filter}
-              AND as_of_date = (SELECT MAX(as_of_date) FROM fund_holdings WHERE scheme_code = %s)
-        )
+        WITH latest_a AS ({_LATEST_SNAPSHOT_SQL}),
+        latest_b AS ({_LATEST_SNAPSHOT_SQL})
         SELECT
             a.stock_isin,
-            a.stock_name,
-            a.sector,
+            COALESCE(NULLIF(a.stock_name, ''), m.security_name, a.stock_isin) AS stock_name,
+            COALESCE(a.sector, m.sector) AS sector,
             a.weight_pct AS weight_a_pct,
             b.weight_pct AS weight_b_pct,
             LEAST(a.weight_pct, b.weight_pct) AS overlap_pct
         FROM latest_a a
         INNER JOIN latest_b b ON a.stock_isin = b.stock_isin
+        LEFT JOIN security_master m ON m.isin = a.stock_isin
         ORDER BY overlap_pct DESC;
     """
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute(sql, (scheme_a, scheme_a, scheme_b, scheme_b))
+        cur.execute(sql, (scheme_a, include_non_equity, scheme_a,
+                          scheme_b, include_non_equity, scheme_b))
         return list(cur.fetchall())
+
+
+def count_compared_holdings(scheme_code: int, include_non_equity: bool = False) -> int:
+    """Holdings of the latest snapshot that take part in an overlap comparison."""
+    sql = f"SELECT COUNT(*) AS n FROM ({_LATEST_SNAPSHOT_SQL}) s;"
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(sql, (scheme_code, include_non_equity, scheme_code))
+        row = cur.fetchone()
+    return int(row["n"]) if row else 0
 
 
 def get_nav_range(scheme_code: int, start_date: date, end_date: date) -> list[dict[str, Any]]:

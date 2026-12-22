@@ -23,8 +23,9 @@ _RULES: dict[str, dict[str, Any]] = {
         "ltcg_rate_pct": None,
         "stcg_rate_pct": None,
         "ltcg_exemption_inr": None,
-        "notes": "Specified mutual fund (<= 35% domestic equity) bought on/after 1 Apr 2023: "
-                 "all gains taxed at slab rate regardless of holding period.",
+        "notes": "Specified mutual fund (more than 65% in debt and money market instruments) "
+                 "bought on/after 1 Apr 2023: all gains taxed at slab rate regardless of "
+                 "holding period.",
     },
     "HYBRID_NON_EQUITY": {
         "long_term_after_months": 24,
@@ -33,6 +34,21 @@ _RULES: dict[str, dict[str, Any]] = {
         "ltcg_exemption_inr": None,
         "notes": "Funds with 35-65% domestic equity: LTCG at 12.5% after 24 months, "
                  "STCG at slab rate.",
+    },
+    "OVERSEAS_FOF": {
+        "long_term_after_months": 24,
+        "ltcg_rate_pct": 12.5,
+        "stcg_rate_pct": None,
+        "ltcg_exemption_inr": None,
+        "notes": "Overseas fund of funds: LTCG at 12.5% after 24 months, otherwise slab rate.",
+    },
+    "LISTED_NON_EQUITY": {
+        "long_term_after_months": 12,
+        "ltcg_rate_pct": 12.5,
+        "stcg_rate_pct": None,
+        "ltcg_exemption_inr": None,
+        "notes": "Listed gold, silver or overseas ETF: LTCG at 12.5% after 12 months, "
+                 "otherwise slab rate.",
     },
 }
 
@@ -53,7 +69,7 @@ def tax_rules_for(treatment: str | None) -> dict[str, Any]:
     rules = _RULES.get(treatment or "")
     if rules is None:
         return {"treatment": treatment, "rules_effective_from": None,
-                "notes": "Tax classification unknown for this scheme."}
+                "notes": "Depends on what the fund holds"}
     return {"treatment": treatment, "rules_effective_from": RULES_EFFECTIVE_FROM, **rules}
 
 
