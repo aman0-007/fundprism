@@ -1,5 +1,5 @@
 .PHONY: up down build logs migrate-up migrate-down run-worker run-holdings \
-        db-shell flush-cache reset-db bootstrap-prod lint test openapi
+        db-shell flush-cache reset-db bootstrap-prod deploy backup-db lint test openapi
 
 -include .env
 export
@@ -35,6 +35,8 @@ flush-cache:
 	docker compose exec redis redis-cli FLUSHDB
 
 reset-db:
+	@if [ "$(APP_ENV)" = "production" ]; then \
+		echo "Refusing to wipe the database: APP_ENV=production"; exit 1; fi
 	docker compose down -v
 	docker compose up -d db redis
 	@echo "Waiting for DB to be ready..."
@@ -54,10 +56,27 @@ bootstrap-prod:
 	docker compose --profile tools run --rm worker
 	@echo "5/7 Syncing SEBI monthly holdings, AUM, and expense ratios..."
 	docker compose --profile tools run --rm worker python -m jobs.monthly_holdings
-	@echo "6/7 Rebuilding industry AUM and flow estimates from the loaded NAVs..."
-	docker compose --profile tools run --rm worker python -m jobs.amfi_disclosures --rebuild-industry
+	@echo "6/7 Loading full AMFI AUM/TER history and rebuilding industry AUM from the loaded NAVs..."
+	docker compose --profile tools run --rm worker python -m jobs.amfi_disclosures --full --rebuild-industry
 	@echo "7/7 Computing peer ranks, portfolio stats, factor exposures and attribution (full history)..."
 	docker compose --profile tools run --rm worker python -m jobs.monthly_analytics --full
+
+# Update a running deployment after `git pull`: back up, rebuild images, migrate, restart,
+# drop cache.
+deploy:
+	$(MAKE) backup-db
+	docker compose build api
+	docker compose --profile tools build worker
+	$(MAKE) migrate-up
+	docker compose up -d db redis api
+	$(MAKE) flush-cache
+
+# Compressed custom-format dump into ./backups (see BACKEND_GUIDE.md for restore).
+backup-db:
+	@mkdir -p backups
+	docker compose exec -T db pg_dump -U $(POSTGRES_USER) -d $(POSTGRES_DB) -Fc \
+		> backups/fundprism_$$(date +%Y%m%d_%H%M%S).dump
+	@ls -lh backups | tail -1
 
 lint:
 	docker compose --profile tools run --rm worker ruff check .

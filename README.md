@@ -63,7 +63,6 @@ AMFI / MFapi.in / RapidAPI (SEBI Holdings)
    make migrate-up
    ```
 
-```markdown
 3. **Verify health:**
    ```bash
    curl -s http://localhost:8000/health
@@ -75,20 +74,13 @@ AMFI / MFapi.in / RapidAPI (SEBI Holdings)
    make lint && make test
    ```
 
-## API Endpoints Overview
+## API Endpoints
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/health` | Database and Redis connectivity check |
-| `GET` | `/api/v1/screener` | Paginated, sortable fund screener with category/AMC/plan filters |
-| `GET` | `/api/v1/screener/filters` | Distinct active categories and AMCs for UI dropdowns |
-| `GET` | `/api/v1/search?q=...` | Fast scheme name/code autocomplete |
-| `GET` | `/api/v1/funds/{scheme_code}` | Full fund metadata + latest quant metrics |
-| `GET` | `/api/v1/funds/{scheme_code}/nav?period=5Y` | Historical NAV series (`1M`, `6M`, `1Y`, `3Y`, `5Y`, `MAX`) |
-| `GET` | `/api/v1/funds/{scheme_code}/charts` | Pre-computed `drawdown`, `rolling_3y`, `rolling_5y`, `monthly_heatmap`, `calendar_returns` |
-| `GET` | `/api/v1/funds/{scheme_code}/holdings` | Latest monthly SEBI stock holdings |
-| `GET` | `/api/v1/tools/overlap?scheme_a=...&scheme_b=...` | Common stocks and total percentage portfolio overlap |
-| `GET` | `/api/v1/tools/backtest` | SIP or Lumpsum historical backtester with XIRR |
+API v2.0.0 has 38 read-only `GET` endpoints: fund detail, NAV and charts, risk analytics,
+benchmark comparison, peers and category ranks, portfolio and attribution, facts and AUM,
+categories, industry AUM, benchmarks, the yield curve, the screener and investor tools
+(overlap, backtest, correlation). See [`CHARTS_API.md`](./CHARTS_API.md) for every endpoint
+and field, and `docs/openapi.yaml` / `docs/swagger.html` for the full spec.
 
 ### Interactive API Documentation
 Once the API container is running, browse and test all endpoints directly in the browser:
@@ -96,4 +88,4 @@ Once the API container is running, browse and test all endpoints directly in the
 - **ReDoc:** `http://localhost:8000/redoc`
 - **OpenAPI Schema:** `http://localhost:8000/openapi.json`
 
-For full operational runbooks, production deployment, cron setup, and file-by-file documentation, see [`BACKEND_GUIDE.md`](./BACKEND_GUIDE.md).
+For full operational runbooks, production deployment (`make bootstrap-prod`, `make deploy`, backups), cron setup, and file-by-file documentation, see [`BACKEND_GUIDE.md`](./BACKEND_GUIDE.md).

@@ -59,10 +59,12 @@ docker compose --profile tools build worker
 | `make run-worker` | Runs the nightly pipeline (`jobs.nightly_pipeline`) once |
 | `make run-holdings` | Runs the monthly holdings sync (`jobs.monthly_holdings`) once |
 | `make bootstrap-prod` | One-time production data load (see §4) |
+| `make deploy` | After `git pull`: backs up the database, rebuilds the `api` and `worker` images, applies migrations, restarts the API and flushes the cache (see §4, Applying Code Changes) |
+| `make backup-db` | Compressed `pg_dump` into `backups/` (restore steps in §4) |
 | `make openapi` | Regenerates the Swagger/OpenAPI docs in `docs/` from the running `api` container |
 | `make lint` | Runs `ruff check .` on both `worker` and `api` |
 | `make test` | Runs `pytest` on both `worker` and `api` |
-| `make reset-db` | **Destructive:** Wipes DB volume, restarts DB/Redis, and re-runs migrations. It stops the API too (`docker compose down -v`): run `make up` afterwards |
+| `make reset-db` | **Destructive:** Wipes DB volume, restarts DB/Redis, and re-runs migrations. It stops the API too (`docker compose down -v`): run `make up` afterwards. Refuses to run when `APP_ENV=production` |
 
 Jobs without a Make target run as `docker compose --profile tools run --rm worker python -m jobs.<name> [args]` (see §7).
 
@@ -84,47 +86,50 @@ Check the applied version with `SELECT version, dirty FROM schema_migrations;` (
 
 ## 4. Production Deployment (One-Time VPS Setup)
 
-Run these steps once on a fresh VPS with Docker and Docker Compose installed:
+Run these steps once on a fresh VPS with Docker (Compose v2) installed.
 
 ### Step 1: Clone & Configure
 ```bash
 git clone <your-repo-url> fundprism
 cd fundprism
 cp .env.example .env
-nano .env   # Set production DB password, REDIS_URL, and RapidAPI key
+chmod 600 .env
+nano .env
 ```
+Set in `.env`:
+
+| Variable | Production value |
+| :--- | :--- |
+| `POSTGRES_PASSWORD` | A strong password. Use the **same** password inside `DATABASE_URL` |
+| `APP_ENV` | `production` (also makes `make reset-db` refuse to run) |
+| `UVICORN_ARGS` | Leave unset: the API then runs 2 workers without `--reload`. (Development: `UVICORN_ARGS=--reload`) |
+| `HOLDINGS_API_KEY` | Your RapidAPI key |
+
+Keep the hosts as they are (`db`, `redis`): containers talk over the Compose network.
 
 ### Step 2: Start Core Services
 ```bash
 docker compose up -d --build db redis api
+docker compose --profile tools build worker
+curl -s http://127.0.0.1:8000/health      # {"status":"ok","database":"connected","redis":"connected"}
 ```
 
 ### Step 3: Run the One-Time Bootstrap
+Run it inside `tmux` or `screen`: it takes hours and must not stop when your SSH session ends.
 ```bash
 make bootstrap-prod
 ```
 **What `bootstrap-prod` executes in order:**
-1. **`0/5` (`make migrate-up`)**: Creates all tables and TimescaleDB hypertables.
-2. **`1/5` (`nightly_pipeline`)**: Seeds all ~14,500 AMFI schemes into `funds` (normalized SEBI category) with today's NAV, loads the reference drop folder, syncs recent AMFI data (6 AAUM quarters, 3 TER months) and derives category-based profiles. *No metrics yet (`Processed: 0`) and no index proxies: both need NAV history.*
-3. **`2/5` (`jobs.seed_benchmarks`)**: Loads full history for the 3 pinned proxy benchmarks (Nifty 50 ← 120716, Midcap 150 ← 147622, Smallcap 250 ← 147623) and maps schemes to them.
-4. **`3/5` (`jobs.backfill_history`)**: Pulls full NAV history from `MFapi.in` for active Growth schemes (Direct and, by default, Regular). *Resumable: progress is tracked in `funds.history_backfilled_at`.*
-5. **`4/5` (`nightly_pipeline`)**: Creates the other 10 index proxy benchmarks (Nifty 100/500, Next 50, LargeMidcap 250, Multicap 50:25:25, factor indices, Sensex) from the longest-running backfilled index fund for each, remaps schemes, derives the risk-free rate from the oldest Direct liquid fund, then runs the quant engine (`fund_metrics_latest`, `fund_metrics_history`, `fund_chart_series`, `benchmark_chart_series`) and the category returns table (`fund_period_ranks`).
-6. **`5/5` (`jobs.monthly_holdings`)**: Pulls monthly portfolio holdings (and TER) for active Direct Growth funds via RapidAPI, then derives benchmark constituents and market-cap classes from the index proxy funds' holdings.
+1. **`0/7` (`make migrate-up`)**: Creates all tables and TimescaleDB hypertables.
+2. **`1/7` (`nightly_pipeline`)**: Seeds all ~14,500 AMFI schemes into `funds` (normalized SEBI category) with today's NAV, loads the reference drop folder, syncs recent AMFI data (6 AAUM quarters, 3 TER months) and derives category-based profiles. *No metrics yet (`Processed: 0`) and no index proxies: both need NAV history.*
+3. **`2/7` (`jobs.seed_benchmarks`)**: Loads full history for the 3 pinned proxy benchmarks (Nifty 50 ← 120716, Midcap 150 ← 147622, Smallcap 250 ← 147623) and maps schemes to them.
+4. **`3/7` (`jobs.backfill_history`)**: Pulls full NAV history from `MFapi.in` for active Growth schemes (Direct and, by default, Regular). *Resumable: progress is tracked in `funds.history_backfilled_at`; if it stops, run `make bootstrap-prod` again.*
+5. **`4/7` (`nightly_pipeline`)**: Creates the other 10 index proxy benchmarks (Nifty 100/500, Next 50, LargeMidcap 250, Multicap 50:25:25, factor indices, Sensex) from the longest-running backfilled index fund for each, remaps schemes, derives the risk-free rate from the oldest Direct liquid fund, then runs the quant engine (`fund_metrics_latest`, `fund_metrics_history`, `fund_chart_series`, `benchmark_chart_series`) and the category returns table (`fund_period_ranks`).
+6. **`5/7` (`jobs.monthly_holdings`)**: Pulls monthly portfolio holdings (and TER) for active Direct Growth funds via RapidAPI (one call per fund, ~2,000+), then derives benchmark constituents and market-cap classes from the index proxy funds' holdings.
+7. **`6/7` (`jobs.amfi_disclosures --full --rebuild-industry`)**: Full AMFI history (quarterly AUM since 2010, 36 months of TER), then rebuilds `industry_aum_quarterly` with the NAVs loaded in step 3 (≈ 30 min).
+8. **`7/7` (`jobs.monthly_analytics --full`)**: Peer ranks, category stats, portfolio stats, factor exposures and attribution over the full history.
 
-### Step 4: Finish the Bootstrap (not part of `bootstrap-prod`)
-```bash
-# Full AMFI history: quarterly AUM since 2010 + 36 months of TER
-docker compose --profile tools run --rm worker python -m jobs.amfi_disclosures --full
-
-# After any backfill_history run: rebuild the industry AUM/flow table with the new NAVs
-docker compose --profile tools run --rm worker python -m jobs.amfi_disclosures --rebuild-industry
-
-# Peer ranks, category stats, portfolio stats, factor exposures, attribution over full history
-docker compose --profile tools run --rm worker python -m jobs.monthly_analytics --full
-```
-Without these, `/aum-history`, `/industry/aum-history`, `/peer-ranks`, the category stats and heatmap endpoints, `/portfolio`, `/factor-exposure` and `/attribution` stay empty.
-
-Measured on 2026-12-22 (limited run below): `amfi_disclosures --full` ≈ 32 min (66 AAUM quarters, 37 TER months), `monthly_analytics --full` < 1 min.
+Then check `GET /api/v1/data-status`: every dataset that has a source should show an `as_of_date`.
 
 ### Limited (Dev / Test) Bootstrap
 
@@ -139,11 +144,11 @@ A full backfill takes hours and the holdings step makes one RapidAPI call per Di
 Verified sequence (5 AMCs, Direct Growth only, 20 holdings funds + 3 proxy funds; ≈ 55 min end to end):
 ```bash
 W="docker compose --profile tools run --rm worker"
-make reset-db && make up                       # 0/5 clean DB + migrations, API back up
-$W                                             # 1/5 fund master (~4 min)
-$W python -m jobs.seed_benchmarks              # 2/5 pinned proxies (<1 min)
+make reset-db && make up                       # 0/7 clean DB + migrations, API back up
+$W                                             # 1/7 fund master (~4 min)
+$W python -m jobs.seed_benchmarks              # 2/7 pinned proxies (<1 min)
 
-# 3/5 backfill: chosen AMCs + all index funds + liquid fund (736 schemes, ~6 min)
+# 3/7 backfill: chosen AMCs + all index funds + liquid fund (736 schemes, ~6 min)
 # (export POSTGRES_USER / POSTGRES_DB from .env first)
 CODES=$(docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
   SELECT scheme_code FROM funds
@@ -153,36 +158,115 @@ CODES=$(docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At
          OR sebi_category LIKE 'Index Fund%' OR scheme_code = 103734);")
 $W python -m jobs.backfill_history $CODES
 
-$W                                             # 4/5 quant engine + 10 index proxies (~5 min)
-$W python -m jobs.monthly_holdings <20 scheme codes> 147666 147622 147623   # 5/5
-$W python -m jobs.amfi_disclosures --full      # step 4 (~32 min)
-$W python -m jobs.amfi_disclosures --rebuild-industry   # after backfill_history: flows use NAVs
-$W python -m jobs.monthly_analytics --full     # step 4
+$W                                             # 4/7 quant engine + 10 index proxies (~5 min)
+$W python -m jobs.monthly_holdings <20 scheme codes> 147666 147622 147623   # 5/7
+$W python -m jobs.amfi_disclosures --full --rebuild-industry   # 6/7 (~32 min)
+$W python -m jobs.monthly_analytics --full     # 7/7 (<1 min)
 ```
 Limits of a subset: peer groups contain only the loaded AMCs, and portfolio/overlap endpoints answer only for funds with synced holdings (and their sibling plans).
 
-### Step 5: Reverse Proxy & Firewall
+### Step 4: Reverse Proxy & Firewall
 
-- Configure the host-level Nginx reverse proxy with your domain name to terminate HTTPS and forward API traffic to the Docker-hosted API service on port `8000`.
-- Keep PostgreSQL (`5432`) and Redis (`6379`) blocked from the public internet using your VPS firewall (`ufw` / security groups). Only expose ports `80` and `443`.
-- The API container runs `uvicorn --reload` with the source bind-mounted (`docker-compose.yml`). For production, drop `--reload` and the `./api:/app` volume.
+- `docker-compose.yml` publishes the API (`8000`), PostgreSQL (`5432`) and Redis (`6379`) on **127.0.0.1 only**. Docker writes its own iptables rules, so `ufw` does **not** protect a port Docker publishes on all interfaces: keep the `127.0.0.1:` prefixes. Redis has no password and must never be reachable from outside.
+- Allow only SSH, HTTP and HTTPS through the firewall: `ufw allow OpenSSH && ufw allow 80,443/tcp && ufw enable`.
+- Host Nginx terminates HTTPS (e.g. with `certbot --nginx`) and forwards to the API:
+
+```nginx
+server {
+    server_name api.example.com;
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+}
+```
+
+### Applying Code Changes (Every Future Update)
+
+**1. On your machine:** change the code, then check it and push.
+```bash
+make lint && make test
+make openapi              # only if API routes or response fields changed (updates docs/)
+git add -A && git commit -m "..." && git push origin main
+```
+
+**2. On the server:**
+```bash
+cd /path/to/fundprism
+git pull
+make deploy
+```
+`make deploy` runs, in order: a database backup (`make backup-db`), a rebuild of the `api` and `worker` images, pending migrations (`make migrate-up`), an API restart (a few seconds of downtime) and a cache flush. The database volume is kept. Worker jobs use the new code from their next run.
+
+**3. If the change affects stored data, recompute it.** Code changes do not rewrite data already in the database:
+
+| What changed | Run after `make deploy` |
+| :--- | :--- |
+| API code only (routes, services, schemas) | Nothing |
+| Nightly calculations (returns, risk, drawdown, rolling series, benchmark series, category returns table) | `make run-worker` (or wait for the nightly cron) |
+| Peer ranks, category stats, portfolio stats, factors or attribution | `docker compose --profile tools run --rm worker python -m jobs.monthly_analytics --full` |
+| Industry AUM / flow calculation | `docker compose --profile tools run --rm worker python -m jobs.amfi_disclosures --rebuild-industry` |
+| New columns or tables (new migration) | Whichever of the jobs above fills them |
+| `.env` values | `docker compose up -d api` (recreates the API with the new values; worker jobs read `.env` on their next run) |
+| `requirements.txt` | Nothing extra: `make deploy` rebuilds both images |
+
+**Database changes after go-live.** Never edit a migration that has already run in production: `migrate` will not run it again. Add a new pair instead, e.g. `db/migrations/0004_<short_name>.up.sql` and `.down.sql`, and test it locally with `make migrate-up`, `make migrate-down` and `make migrate-up` before pushing. `make deploy` applies it on the server.
+
+**Rolling back.** Check out the previous commit and deploy it. If the bad release added a migration, undo it first, while the new code (which has the `.down.sql`) is still checked out:
+```bash
+make migrate-down                 # only if the release added a migration; undoes one
+git checkout <previous-commit>
+make deploy
+git checkout main                 # back on main once the fix is pushed; then git pull && make deploy
+```
+If data was damaged, restore the backup `make deploy` took just before the update (see below).
+
+### Backups & Restore
+
+`make backup-db` writes a compressed dump to `backups/fundprism_<timestamp>.dump` (git-ignored). Copy backups off the server. To restore into an empty database on the same TimescaleDB version:
+
+```bash
+set -a; source .env; set +a
+docker compose exec -T db psql -U "$POSTGRES_USER" -d postgres -c "CREATE DATABASE restore_target"
+docker compose exec -T db psql -U "$POSTGRES_USER" -d restore_target \
+    -c "CREATE EXTENSION IF NOT EXISTS timescaledb" -c "SELECT timescaledb_pre_restore()"
+docker compose exec -T db pg_restore -U "$POSTGRES_USER" -d restore_target --no-owner \
+    < backups/fundprism_<timestamp>.dump
+docker compose exec -T db psql -U "$POSTGRES_USER" -d restore_target -c "SELECT timescaledb_post_restore()"
+```
+Then point `POSTGRES_DB` / `DATABASE_URL` at `restore_target` (or rename the databases) and run `docker compose up -d api`. `pg_dump` prints hints about circular foreign keys in TimescaleDB's catalog; they are expected.
 
 ---
 
 ## 5. Production Cron Jobs
 
-Open crontab on the VPS (`crontab -e`) and add these schedules (adjust `/path/to/fundprism` to your actual directory):
+The schedules below are in **IST**. Cron uses the server's timezone, so set it first (VPS images usually run UTC):
+```bash
+sudo timedatectl set-timezone Asia/Kolkata && sudo systemctl restart cron
+```
+
+Then add to the crontab of a user that can run Docker (`crontab -e`; adjust `/path/to/fundprism`; the log directory must be writable by that user). `flock` makes the jobs wait for each other instead of overlapping, and `-T` is needed because cron has no terminal:
 
 ```cron
+FP=/path/to/fundprism
+LOCK=/tmp/fundprism-jobs.lock
+
 # 1. Nightly: AMFI NAV sync, reference imports, incremental AMFI AUM/TER (+ industry table), benchmarks, quant metrics, category returns table, cache invalidation (11:30 PM IST)
-30 23 * * * cd /path/to/fundprism && docker compose --profile tools run --rm worker >> /var/log/fundprism-nightly.log 2>&1
+30 23 * * * cd $FP && flock $LOCK docker compose --profile tools run --rm -T worker >> $FP/logs/nightly.log 2>&1
 
 # 2. Monthly portfolio holdings & TER sync (12th of every month, 2:00 AM IST)
-0 2 12 * * cd /path/to/fundprism && docker compose --profile tools run --rm worker python -m jobs.monthly_holdings >> /var/log/fundprism-holdings.log 2>&1
+0 2 12 * * cd $FP && flock $LOCK docker compose --profile tools run --rm -T worker python -m jobs.monthly_holdings >> $FP/logs/holdings.log 2>&1
 
 # 3. Monthly analytics: peer ranks, portfolio stats, factors, attribution (12th, 4:00 AM IST, after holdings)
-0 4 12 * * cd /path/to/fundprism && docker compose --profile tools run --rm worker python -m jobs.monthly_analytics >> /var/log/fundprism-analytics.log 2>&1
+0 4 12 * * cd $FP && flock $LOCK docker compose --profile tools run --rm -T worker python -m jobs.monthly_analytics >> $FP/logs/analytics.log 2>&1
+
+# 4. Daily database backup (3:30 AM IST); keeps 14 days
+30 3 * * * cd $FP && make backup-db >> $FP/logs/backup.log 2>&1 && find $FP/backups -name '*.dump' -mtime +14 -delete
 ```
+Create the log directory once with `mkdir -p /path/to/fundprism/logs` (git-ignored).
 
 *Notes:*
 - SEBI requires AMCs to publish monthly portfolios within 10 working days of month-end, so the 12th captures fresh disclosures.
@@ -234,6 +318,7 @@ Open crontab on the VPS (`crontab -e`) and add these schedules (adjust `/path/to
 | `api/app/repositories/screener_repo.py` | Dynamic screener SQL builder, filter options, search |
 | `api/app/repositories/tools_repo.py` | Overlap joins, NAV ranges, batch NAV/benchmark series |
 | `api/app/repositories/meta_repo.py` | Dataset freshness/row counts and job runs |
+| `api/scripts/export_openapi.py` | Prints the OpenAPI spec as JSON, YAML or a standalone Swagger page (`make openapi`) |
 | `api/app/repositories/industry_repo.py` | `industry_aum_quarterly` reads |
 | `api/app/repositories/market_repo.py` | `yield_curve` reads |
 | `api/app/schemas/*.py` | Pydantic v2 response models (`fund`, `performance`, `portfolio`, `facts`, `category`, `industry`, `market`, `benchmark`, `screener`, `tools`, `meta`, `common`) |
@@ -313,8 +398,8 @@ Open crontab on the VPS (`crontab -e`) and add these schedules (adjust `/path/to
 
 | File | Responsibility |
 | :--- | :--- |
-| `docker-compose.yml` | Defines `db` (TimescaleDB 2.32 / PG17), `redis` (256 MB LRU), `api`, and `--profile tools` services (`worker`, `migrate`) |
-| `Makefile` | CLI shortcuts for dev, testing, linting, migrations, and `bootstrap-prod` |
+| `docker-compose.yml` | Defines `db` (TimescaleDB 2.32 / PG17), `redis` (256 MB LRU), `api` (health-checked; uvicorn options from `UVICORN_ARGS`, default 2 workers), and `--profile tools` services (`worker`, `migrate`); ports bound to 127.0.0.1 |
+| `Makefile` | CLI shortcuts for dev, testing, linting, migrations, `bootstrap-prod`, `deploy` and `backup-db` |
 | `CHARTS_API.md` | Chart → endpoint → response-field reference and live data coverage |
 | `docs/openapi.json`, `docs/openapi.yaml`, `docs/swagger.html` | Exported OpenAPI 3.1 spec and a standalone Swagger UI page (regenerate with `make openapi`) |
 | Host-level Nginx | Production HTTPS termination and reverse proxy to the API |
