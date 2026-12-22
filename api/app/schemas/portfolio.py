@@ -187,7 +187,9 @@ class AttributionPeriod(BaseModel):
 
 class AttributionCumulative(BaseModel):
     fund_nav_return_pct: float = Field(description="Compounded NAV return of this plan, %")
-    benchmark_return_pct: float = Field(description="Compounded benchmark return, %")
+    benchmark_return_pct: float = Field(
+        description="Benchmark index return from its own series over the same dates, %"
+    )
     allocation_pct: float
     selection_pct: float
     interaction_pct: float
@@ -224,8 +226,8 @@ class AttributionResponse(BaseModel):
     cumulative: AttributionCumulative | None = Field(
         None,
         description="Effects linked over the returned periods (Carino), so the parts add up "
-                    "to the gap. Null when the months are not one unbroken run or a NAV is "
-                    "missing.",
+                    "to the gap. Null when the months are not one unbroken run or a NAV or "
+                    "benchmark value is missing.",
     )
     contributors: Contributors = Field(default_factory=Contributors)
 

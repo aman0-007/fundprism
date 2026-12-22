@@ -363,7 +363,8 @@ def _period(start: date, end: date, nav: float, bench: float, a: float, s: float
     return {"period_start": start, "period_end": end, "benchmark_id": 1,
             "fund_return_pct": None, "benchmark_return_pct": bench, "allocation_pct": a,
             "selection_pct": s, "interaction_pct": i, "coverage_pct": 90.0, "by_sector": [],
-            "nav_return_pct": nav, "by_security": by_security or []}
+            "nav_return_pct": nav, "bench_series_return_pct": bench,
+            "by_security": by_security or []}
 
 
 def test_f6_linked_parts_add_up_to_gap() -> None:
@@ -438,3 +439,54 @@ def test_a4_yield_curve(monkeypatch: pytest.MonkeyPatch) -> None:
                           params={"as_of": "2026-12-20"}).json()
         assert body == {"as_of_date": "2026-12-18", "source": "TEST",
                         "points": [{"maturity_yrs": 10.0, "yield_pct": 6.7}]}
+
+
+
+# --- Attribution benchmark from its own series; zero-coupon duration -------------------------
+
+def test_attribution_benchmark_from_index_series(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import portfolio
+
+    d0, d1, d2 = date(2026, 8, 31), date(2026, 9, 30), date(2026, 10, 31)
+    # Constituent price returns (stored) differ from the index series on purpose.
+    rows = [_period(d0, d1, 0, 5.0, 0.4, -0.2, 0.1), _period(d1, d2, 0, -3.0, -0.1, 0.3, 0.0)]
+    nav = [{"nav_date": d0, "nav": 100.0}, {"nav_date": d1, "nav": 103.0},
+           {"nav_date": d2, "nav": 101.97}]
+    index = [{"price_date": d0, "close_value": 1000.0}, {"price_date": d1, "close_value": 1020.0},
+             {"price_date": d2, "close_value": 999.6}]
+    monkeypatch.setattr(portfolio.portfolio_repo, "resolve_portfolio_scheme", lambda c: c)
+    monkeypatch.setattr(portfolio.portfolio_repo, "get_attribution", lambda c, n: list(rows))
+    monkeypatch.setattr(portfolio.fund_repo, "get_nav_history", lambda c, p: nav)
+    monkeypatch.setattr(portfolio.benchmark_repo, "get_benchmark_points", lambda b, p: index)
+    cum = portfolio.build_attribution(1, 12)["cumulative"]
+    assert cum["fund_nav_return_pct"] == pytest.approx(1.97, abs=1e-4)
+    assert cum["benchmark_return_pct"] == pytest.approx(-0.04, abs=1e-4)  # 1.02 x 0.98 - 1
+    parts = (cum["allocation_pct"] + cum["selection_pct"] + cum["interaction_pct"]
+             + cum["other_pct"])
+    assert parts == pytest.approx(cum["fund_nav_return_pct"] - cum["benchmark_return_pct"],
+                                  abs=0.01)
+    # A missing benchmark value in the run gives no cumulative.
+    monkeypatch.setattr(portfolio.benchmark_repo, "get_benchmark_points",
+                        lambda b, p: index[:2])
+    assert portfolio.build_attribution(1, 12)["cumulative"] is None
+
+
+def test_zero_coupon_modified_duration() -> None:
+    from app.services.bonds import holding_modified_duration, is_zero_coupon
+
+    as_of = date(2026, 11, 30)
+    maturity = date(2027, 2, 28)
+    years = (maturity - as_of).days / 365.25
+    tbill = holding_modified_duration("IN002026X222", None, maturity, 6.0, as_of)
+    assert tbill == pytest.approx(years / 1.03, abs=1e-4)  # half-yearly compounding
+    cp = holding_modified_duration("INE002A14LS0", None, maturity, 7.0, as_of)
+    assert cp == pytest.approx(years / 1.07, abs=1e-4)
+    cd = holding_modified_duration("INE008A161D8", None, maturity, 7.0, as_of)
+    assert cd == pytest.approx(years / 1.07, abs=1e-4)
+    # Coupon bonds with no coupon stay null: corporate NCD, G-sec, SDL.
+    for isin in ("INE033L07IE2", "IN0020230101", "IN1020160413"):
+        assert holding_modified_duration(isin, None, maturity, 7.0, as_of) is None, isin
+    # The security master's instrument type decides when it is known.
+    assert is_zero_coupon("INE237AD6117", "CD")
+    assert not is_zero_coupon("INE002A14LS0", "NCD")
+    assert not is_zero_coupon("INE237AD6117")  # unknown code: not assumed

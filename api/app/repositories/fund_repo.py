@@ -185,7 +185,7 @@ def get_latest_holdings(
                COALESCE(h.issuer, m.issuer) AS issuer,
                COALESCE(h.credit_rating, m.credit_rating) AS credit_rating,
                COALESCE(h.maturity_date, m.maturity_date) AS maturity_date,
-               h.ytm_pct, m.coupon_pct,
+               h.ytm_pct, m.coupon_pct, m.instrument_type,
                c.weight_pct AS bench_weight_pct,
                snap.d IS NOT NULL AS bench_loaded
         FROM fund_holdings h

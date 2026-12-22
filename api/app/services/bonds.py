@@ -63,11 +63,37 @@ def _months_before(day: date, months: int) -> date:
     raise ValueError(day)
 
 
+ZERO_COUPON_TYPES = frozenset({"TBILL", "CP", "CD"})
+# ISIN security types of commercial paper (14) and certificates of deposit (16).
+_ZERO_COUPON_ISIN_TYPES = frozenset({"14", "16"})
+
+
+def is_zero_coupon(isin: str | None, instrument_type: str | None = None) -> bool:
+    """
+    T-bills, commercial paper and certificates of deposit: issued at a discount, no coupon.
+    Uses ``instrument_type`` (security master) when given, else the ISIN: T-bills are
+    sovereign ISINs with X / Y / Z (91 / 182 / 364 days) as the 9th character.
+    """
+    if instrument_type:
+        return instrument_type.upper() in ZERO_COUPON_TYPES
+    if not isin or len(isin) != 12:
+        return False
+    if is_sovereign(isin):
+        return isin[8] in "XYZ"
+    return isin[7:9] in _ZERO_COUPON_ISIN_TYPES
+
+
 def holding_modified_duration(
     isin: str, coupon_pct: float | None, maturity: date | None, ytm_pct: float | None,
-    as_of: date,
+    as_of: date, instrument_type: str | None = None,
 ) -> float | None:
-    """Government securities pay half-yearly coupons; other bonds are taken as yearly."""
+    """
+    Government securities pay half-yearly coupons; other bonds are taken as yearly.
+    T-bills, CP and CD have no coupon (taken as 0); any other bond without a coupon gives
+    None.
+    """
+    if coupon_pct is None and is_zero_coupon(isin, instrument_type):
+        coupon_pct = 0.0
     return modified_duration(coupon_pct, maturity, ytm_pct, as_of,
                              payments_per_year=2 if is_sovereign(isin) else 1)
 

@@ -149,7 +149,9 @@ class HoldingItem(BaseModel):
     modified_duration_yrs: float | None = Field(
         None,
         description="From coupon, maturity and yield (half-yearly coupons for government "
-                    "securities, yearly otherwise); null if any of them is missing",
+                    "securities, yearly otherwise). T-bills, CP and CD have no coupon (0); "
+                    "null for other bonds missing a coupon, and when maturity or yield is "
+                    "missing",
     )
 
 

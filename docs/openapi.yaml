@@ -1799,7 +1799,8 @@ components:
         benchmark_return_pct:
           type: number
           title: Benchmark Return Pct
-          description: Compounded benchmark return, %
+          description: Benchmark index return from its own series over the same dates,
+            %
         allocation_pct:
           type: number
           title: Allocation Pct
@@ -1912,7 +1913,7 @@ components:
           - type: 'null'
           description: Effects linked over the returned periods (Carino), so the parts
             add up to the gap. Null when the months are not one unbroken run or a
-            NAV is missing.
+            NAV or benchmark value is missing.
         contributors:
           $ref: '#/components/schemas/Contributors'
       type: object
@@ -3975,7 +3976,8 @@ components:
           - type: 'null'
           title: Modified Duration Yrs
           description: From coupon, maturity and yield (half-yearly coupons for government
-            securities, yearly otherwise); null if any of them is missing
+            securities, yearly otherwise). T-bills, CP and CD have no coupon (0);
+            null for other bonds missing a coupon, and when maturity or yield is missing
       type: object
       required:
       - as_of_date

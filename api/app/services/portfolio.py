@@ -4,7 +4,7 @@ import math
 from datetime import date
 from typing import Any
 
-from app.repositories import fund_repo, performance_repo, portfolio_repo
+from app.repositories import benchmark_repo, fund_repo, performance_repo, portfolio_repo
 from app.services.bonds import (
     holding_modified_duration,
     is_sovereign,
@@ -64,12 +64,12 @@ def build_holdings(scheme_code: int, as_of: date | None = None) -> list[dict[str
         if r["bench_loaded"] and r["asset_class"] == "EQUITY":
             bench_w = float(r["bench_weight_pct"] or 0.0)
         out.append({
-            **r,
+            **{k: v for k, v in r.items() if k != "instrument_type"},
             "benchmark_weight_pct": _round(bench_w),
             "active_weight_pct": _round(weight - bench_w) if bench_w is not None else None,
             "modified_duration_yrs": holding_modified_duration(
                 r["isin"], _float(r["coupon_pct"]), r["maturity_date"], _float(r["ytm_pct"]),
-                r["as_of_date"],
+                r["as_of_date"], r["instrument_type"],
             ),
         })
     return out
@@ -327,21 +327,22 @@ def _carino_k(r: float, b: float) -> float:
 def link_attribution(periods: list[dict[str, Any]]) -> dict[str, float] | None:
     """
     Carino-linked effects. Each period needs ``nav_return_pct`` (this plan's NAV return),
-    ``benchmark_return_pct`` and the three effects, all in %. The per-period residual
-    (``other``) is linked with the same factors, so the four linked parts add up to the
-    compounded NAV return minus the compounded benchmark return.
+    ``bench_series_return_pct`` (the benchmark's own index series over the same dates) and
+    the three effects, all in %. The per-period residual (``other``) is linked with the same
+    factors, so the four linked parts add up to the compounded NAV return minus the
+    compounded benchmark return.
     """
     if not periods:
         return None
     nav = bench = 1.0
     for p in periods:
         nav *= 1.0 + p["nav_return_pct"] / 100.0
-        bench *= 1.0 + float(p["benchmark_return_pct"]) / 100.0
+        bench *= 1.0 + p["bench_series_return_pct"] / 100.0
     r_total, b_total = nav - 1.0, bench - 1.0
     k_total = _carino_k(r_total, b_total)
     linked = dict.fromkeys(_EFFECTS, 0.0)
     for p in periods:
-        r, b = p["nav_return_pct"] / 100.0, float(p["benchmark_return_pct"]) / 100.0
+        r, b = p["nav_return_pct"] / 100.0, p["bench_series_return_pct"] / 100.0
         weight = _carino_k(r, b) / k_total
         for key in _EFFECTS:
             linked[key] += float(p[key] or 0.0) / 100.0 * weight
@@ -352,6 +353,14 @@ def link_attribution(periods: list[dict[str, Any]]) -> dict[str, float] | None:
         **{k: round(v * 100.0, 4) for k, v in linked.items()},
         "other_pct": round((gap - sum(linked.values())) * 100.0, 4),
     }
+
+
+def _point_return(points: list[tuple[date, float]], start: date, end: date) -> float | None:
+    """Return (%) between the values on/before ``start`` and ``end`` (within 7 days)."""
+    v0, v1 = value_on_or_before(points, start), value_on_or_before(points, end)
+    if not v0 or v1 is None:
+        return None
+    return (v1 / v0 - 1.0) * 100.0
 
 
 def is_unbroken(periods: list[dict[str, Any]]) -> bool:
@@ -395,14 +404,20 @@ def build_attribution(scheme_code: int, limit: int) -> dict[str, Any]:
     cumulative = None
     if rows and is_unbroken(rows):
         nav = as_points(fund_repo.get_nav_history(scheme_code, "MAX"), "nav_date", "nav")
+        bench_series: dict[int, list[tuple[date, float]]] = {}
         linked_rows = []
         for r in rows:
-            v0 = value_on_or_before(nav, r["period_start"])
-            v1 = value_on_or_before(nav, r["period_end"])
-            if not v0 or v1 is None or r["benchmark_return_pct"] is None:
+            bid = r["benchmark_id"]
+            if bid not in bench_series:
+                bench_series[bid] = as_points(benchmark_repo.get_benchmark_points(bid, "MAX"),
+                                              "price_date", "close_value")
+            nav_ret = _point_return(nav, r["period_start"], r["period_end"])
+            bench_ret = _point_return(bench_series[bid], r["period_start"], r["period_end"])
+            if nav_ret is None or bench_ret is None:
                 linked_rows = []
                 break
-            linked_rows.append({**r, "nav_return_pct": (v1 / v0 - 1.0) * 100.0})
+            linked_rows.append({**r, "nav_return_pct": nav_ret,
+                                "bench_series_return_pct": bench_ret})
         cumulative = link_attribution(linked_rows)
     return {
         "scheme_code": scheme_code,
