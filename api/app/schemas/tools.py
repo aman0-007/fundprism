@@ -4,8 +4,8 @@ from pydantic import BaseModel, Field
 
 
 class OverlapStock(BaseModel):
-    stock_isin: str
-    stock_name: str
+    isin: str
+    security_name: str
     sector: str | None = None
     weight_a_pct: float
     weight_b_pct: float
@@ -24,7 +24,7 @@ class OverlapResponse(BaseModel):
 
 
 class BacktestPoint(BaseModel):
-    nav_date: date
+    date: date
     invested: float
     value: float
 

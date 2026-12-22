@@ -20,6 +20,7 @@ from app.schemas.benchmark import (
     BenchmarkListItem,
     BenchmarkSeriesResponse,
 )
+from app.services.series import dated_values
 
 router = APIRouter(prefix="/api/v1/benchmarks", tags=["Benchmarks"])
 
@@ -79,9 +80,10 @@ def get_benchmark_charts(benchmark_id: int = BenchmarkId) -> BenchmarkChartsResp
         meta = benchmark_repo.get_benchmark_meta(benchmark_id)
         if meta is None:
             raise not_found(f"Benchmark {benchmark_id} not found")
-        return BenchmarkChartsResponse(
-            **meta, **benchmark_repo.get_benchmark_chart_series(benchmark_id)
-        )
+        series = benchmark_repo.get_benchmark_chart_series(benchmark_id)
+        for key in ("rolling_1y", "rolling_3y", "rolling_5y"):
+            series[key] = dated_values(series.get(key), "rolling_cagr")
+        return BenchmarkChartsResponse(**meta, **series)
 
     return cached_model(
         cache_key("benchmark-charts", benchmark_id),

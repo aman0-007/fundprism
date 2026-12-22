@@ -4,6 +4,7 @@ from typing import Any
 from app.core.db import get_connection
 from app.repositories.benchmark_repo import format_benchmark_meta
 from app.repositories.common import latest_nav_date, window_start
+from app.services.series import dated_values
 
 
 def get_fund_detail(scheme_code: int) -> dict[str, Any] | None:
@@ -11,7 +12,7 @@ def get_fund_detail(scheme_code: int) -> dict[str, Any] | None:
         SELECT
             f.scheme_code, f.parent_fund_id, f.scheme_name, f.amc_name,
             f.category, f.plan_type, f.option_type, f.is_passive,
-            f.aum_cr, f.aum_as_of_date, f.aum_source, f.ber_pct, f.total_cost_pct,
+            f.aum_cr, f.aum_as_of_date, f.aum_source, f.ber_pct, f.total_cost_pct AS ter_pct,
             f.ter_as_of_date, f.tax_treatment, f.riskometer,
             f.sebi_category, f.category_group, f.benchmark_source, f.is_active,
             n.nav AS latest_nav, n.nav_date AS latest_nav_date,
@@ -117,8 +118,19 @@ def get_fund_charts(scheme_code: int) -> dict[str, Any] | None:
                 max_updated_at = updated_at
 
     charts["updated_at"] = max_updated_at
+    for key, value_key in _DATED_SERIES.items():
+        charts[key] = dated_values(charts[key], value_key)
     charts["as_of_date"] = _last_point_date(charts)
     return charts
+
+
+# Stored chart series -> key of their value (served as {date, value}).
+_DATED_SERIES = {
+    "drawdown": "drawdown_pct",
+    "rolling_1y": "rolling_cagr",
+    "rolling_3y": "rolling_cagr",
+    "rolling_5y": "rolling_cagr",
+}
 
 
 def _last_point_date(charts: dict[str, Any]) -> date | None:
@@ -128,7 +140,7 @@ def _last_point_date(charts: dict[str, Any]) -> date | None:
         for key in ("drawdown", "rolling_1y")
         if (series := charts.get(key))
     ]
-    dates = [date.fromisoformat(d) for d in candidates if d]
+    dates = [d if isinstance(d, date) else date.fromisoformat(d) for d in candidates if d]
     return max(dates) if dates else None
 
 
@@ -161,9 +173,9 @@ def get_latest_holdings(scheme_code: int, as_of: date | None = None) -> list[dic
     ``security_master``.
     """
     sql = """
-        SELECT h.as_of_date, h.stock_isin, h.stock_name, h.asset_class,
+        SELECT h.as_of_date, h.stock_isin AS isin, h.stock_name AS security_name, h.asset_class,
                COALESCE(h.sector, m.sector) AS sector,
-               COALESCE(h.market_cap, m.market_cap_class) AS market_cap,
+               COALESCE(h.market_cap, m.market_cap_class) AS market_cap_class,
                h.weight_pct,
                COALESCE(h.industry, m.industry) AS industry,
                COALESCE(h.issuer, m.issuer) AS issuer,

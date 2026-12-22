@@ -60,7 +60,7 @@ def test_f2_sip_series_ends_on_valuation_date() -> None:
     for mode in ("SIP", "LUMPSUM"):
         result = simulate_investment(rows, mode, 1000.0)
         last = result["series"][-1]
-        assert last.nav_date == rows[-1]["nav_date"]
+        assert last.date == rows[-1]["nav_date"]
         assert last.value == result["current_value"]
         assert last.invested == result["total_invested"]
 
@@ -163,3 +163,63 @@ def test_f10_regular_plan_uses_direct_holdings() -> None:
                              params={"scheme_a": regular, "scheme_b": FUND})
         assert overlap.status_code == 200
         assert overlap.json()["common_stocks_count"] > 0
+
+
+# --- Section 2: one name for one thing -----------------------------------------------------
+
+# `market_cap` stays a field of /portfolio; N4 renames it inside holdings only.
+OLD_NAMES = {"nav_date", "price_date", "close_value", "stock_isin", "stock_name",
+             "total_cost_pct", "base_expense_ratio_pct", "drawdown_pct", "rolling_cagr",
+             "volatility_pct", "suggested_min_horizon_years"}
+
+
+def _keys(value: object) -> set[str]:
+    if isinstance(value, dict):
+        return set(value) | set().union(*(_keys(v) for v in value.values()))
+    if isinstance(value, list):
+        return set().union(*(_keys(v) for v in value)) if value else set()
+    return set()
+
+
+def test_n1_n6_new_names_in_responses() -> None:
+    with TestClient(app) as client:
+        nav = client.get(f"/api/v1/funds/{FUND}/nav", params={"period": "3M"}).json()
+        assert set(nav["points"][0]) == {"date", "nav"}
+        for period in ("2Y", "7Y", "10Y"):
+            assert client.get(f"/api/v1/funds/{FUND}/nav",
+                              params={"period": period}).status_code == 200
+        bench = client.get("/api/v1/benchmarks").json()[0]["benchmark_id"]
+        series = client.get(f"/api/v1/benchmarks/{bench}/series",
+                            params={"period": "10Y"}).json()
+        assert set(series["points"][0]) == {"date", "value"}
+        charts = client.get(f"/api/v1/funds/{FUND}/charts").json()
+        assert set(charts["drawdown"][0]) == {"date", "value"}
+        assert set(charts["rolling_1y"][0]) == {"date", "value"}
+        assert set(charts["monthly_heatmap"][0]) == {"year", "month", "return_pct"}
+        analytics = client.get(f"/api/v1/funds/{FUND}/analytics").json()
+        assert set(analytics["rolling_volatility_1y"][0]) == {"date", "value"}
+        bcharts = client.get(f"/api/v1/benchmarks/{bench}/charts").json()
+        assert set(bcharts["rolling_1y"][0]) == {"date", "value"}
+        holdings = client.get(f"/api/v1/funds/{FUND}/holdings").json()
+        assert {"isin", "security_name", "market_cap_class"} <= set(holdings[0])
+        assert "market_cap" not in holdings[0]
+        fund = client.get(f"/api/v1/funds/{FUND}").json()
+        assert "ter_pct" in fund and "total_cost_pct" not in fund
+        profile = client.get(f"/api/v1/funds/{FUND}/profile").json()
+        assert "ber_pct" in profile["costs"]
+        assert "suggested_min_horizon_years" not in profile["investor_fit"]
+        portfolio = client.get(f"/api/v1/funds/{FUND}/portfolio").json()
+        assert {"style_size", "style_value"} <= set(portfolio["style_box"])
+        facts = client.get(f"/api/v1/funds/{FUND}/facts/history").json()
+        assert all("net_flow_est_cr" not in p for p in facts["points"])
+        backtest = client.get("/api/v1/tools/backtest", params={
+            "scheme_code": FUND, "start_date": "2024-01-01"}).json()
+        assert set(backtest["series"][0]) == {"date", "invested", "value"}
+        for body in (nav, series, charts, analytics, bcharts, holdings, fund, profile,
+                     portfolio, backtest):
+            assert not (_keys(body) & OLD_NAMES)
+        cmp_bad = client.get(f"/api/v1/funds/{FUND}/benchmark-comparison",
+                             params={"period": "6M"})
+        assert cmp_bad.status_code == 422
+        assert client.get(f"/api/v1/funds/{FUND}/benchmark-comparison",
+                          params={"period": "7Y"}).status_code == 200

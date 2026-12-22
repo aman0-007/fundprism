@@ -52,28 +52,9 @@ _RULES: dict[str, dict[str, Any]] = {
     },
 }
 
-# Heuristic minimum horizons by category (years); used only for display hints.
-_HORIZON_BY_CATEGORY = {
-    "Overnight Fund": 0.0, "Liquid Fund": 0.0, "Money Market Fund": 0.25,
-    "Ultra Short Duration Fund": 0.25, "Low Duration Fund": 0.5, "Arbitrage Fund": 0.25,
-    "Short Duration Fund": 1.0, "Medium Duration Fund": 3.0,
-    "Medium to Long Duration Fund": 4.0, "Long Duration Fund": 5.0,
-    "Conservative Hybrid Fund": 2.0, "Equity Savings Fund": 3.0, "ELSS": 3.0,
-    "Retirement Fund": 5.0, "Children's Fund": 5.0,
-    "Small Cap Fund": 7.0, "Mid Cap Fund": 7.0, "Sectoral/Thematic Fund": 7.0,
-}
-_HORIZON_BY_GROUP = {"EQUITY": 5.0, "INDEX": 5.0, "ETF": 5.0, "HYBRID": 3.0, "DEBT": 1.0}
-
-
 def tax_rules_for(treatment: str | None) -> dict[str, Any]:
     rules = _RULES.get(treatment or "")
     if rules is None:
         return {"treatment": treatment, "rules_effective_from": None,
                 "notes": "Depends on what the fund holds"}
     return {"treatment": treatment, "rules_effective_from": RULES_EFFECTIVE_FROM, **rules}
-
-
-def suggested_horizon_years(sebi_category: str | None, group: str | None) -> float | None:
-    if sebi_category in _HORIZON_BY_CATEGORY:
-        return _HORIZON_BY_CATEGORY[sebi_category]
-    return _HORIZON_BY_GROUP.get(group or "")

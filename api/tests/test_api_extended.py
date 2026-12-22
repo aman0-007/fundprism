@@ -35,7 +35,7 @@ def test_nav_custom_range_and_validation() -> None:
         assert ok.status_code == 200
         body = ok.json()
         assert body["period"] == "CUSTOM"
-        assert body["points"][0]["nav_date"] >= "2024-01-01"
+        assert body["points"][0]["date"] >= "2024-01-01"
         assert body["as_of_date"] <= "2024-03-31"
         bad = client.get(f"/api/v1/funds/{FUND}/nav",
                          params={"start_date": "2024-03-31", "end_date": "2024-01-01"})

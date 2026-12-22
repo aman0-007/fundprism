@@ -19,11 +19,10 @@ router = APIRouter(prefix="/api/v1/funds", tags=["Fund Facts"])
 @router.get(
     "/{scheme_code}/facts/history",
     response_model=FactsHistoryResponse,
-    summary="Monthly AUM, TER, flows and turnover",
+    summary="Monthly AUM, TER, reported flows and turnover",
     description="`ter_pct` is filled monthly from AMFI's TER disclosure (`ter_source`). "
-                "Month-end AUM and reported flows come from imports. `net_flow_est_cr` "
-                "estimates flows from AUM change net of NAV return when reported flows are "
-                "unavailable. Quarterly AMFI AUM is served by `/aum-history`.",
+                "Month-end AUM and reported flows come from imports. Quarterly AMFI AUM and "
+                "estimated flows are served by `/aum-history`.",
 )
 def facts_history(scheme_code: SchemeCode) -> FactsHistoryResponse:
     return cached_model(

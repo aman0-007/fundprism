@@ -95,7 +95,7 @@ def get_fund_nav(
             scheme_code=scheme_code,
             period=effective_period(period, start_date, end_date),
             as_of_date=points[-1]["nav_date"],
-            points=points,
+            points=[{"date": p["nav_date"], "nav": p["nav"]} for p in points],
         )
 
     return cached_model(

@@ -118,7 +118,7 @@ def build_portfolio(scheme_code: int, as_of: date | None = None) -> dict[str, An
             ),
             "coverage_pct": breakdowns.get("valuation_coverage_pct") or {},
         },
-        "style_box": {"size": stats["style_size"], "value": stats["style_value"]},
+        "style_box": {"style_size": stats["style_size"], "style_value": stats["style_value"]},
         "turnover_est_monthly_pct": stats["turnover_est_pct"],
         "turnover_reported_pct": facts.get("turnover_pct"),
     }

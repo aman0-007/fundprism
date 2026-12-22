@@ -7,7 +7,7 @@ from app.repositories.common import effective_period, window_start
 from app.services.analytics import compute_correlation_matrix, compute_fund_analytics
 from app.services.performance import _calendar_comparison, _growth_of_10000, _monthly_excess
 from app.services.series import value_on_or_before, weekly_sample
-from app.services.tax_rules import suggested_horizon_years, tax_rules_for
+from app.services.tax_rules import tax_rules_for
 
 
 def _nav_rows(start: date, days: int, daily_growth: float) -> list[dict]:
@@ -94,8 +94,6 @@ def test_tax_rules() -> None:
     assert eq["long_term_after_months"] == 12 and eq["ltcg_rate_pct"] == 12.5
     assert tax_rules_for("DEBT_SLAB")["stcg_rate_pct"] is None
     assert tax_rules_for(None)["rules_effective_from"] is None
-    assert suggested_horizon_years("Liquid Fund", "DEBT") == 0.0
-    assert suggested_horizon_years("Flexi Cap Fund", "EQUITY") == 5.0
 
 
 def test_cache_is_fail_open(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -103,7 +101,7 @@ def test_cache_is_fail_open(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
     value = cache.cached("k", lambda: calls.append(1) or {"a": 1}, parse=dict, dump=dict)
     assert value == {"a": 1} and calls == [1]
-    assert cache.cache_key("nav", 1, None, "5Y") == "fundprism:nav:1::5Y"
+    assert cache.cache_key("nav", 1, None, "5Y") == "fundprism:v2:nav:1::5Y"
 
 
 def test_sector_comparison_ignores_unclassified() -> None:

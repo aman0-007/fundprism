@@ -10,9 +10,6 @@ class FactsPoint(BaseModel):
     aum_cr: float | None = Field(None, description="INR crore")
     ter_pct: float | None = None
     net_flow_cr: float | None = Field(None, description="Reported net flow, INR crore")
-    net_flow_est_cr: float | None = Field(
-        None, description="AUM_t - AUM_t-1 x (1 + NAV return): estimate when not reported"
-    )
     gross_inflow_cr: float | None = None
     gross_outflow_cr: float | None = None
     turnover_pct: float | None = None
@@ -119,16 +116,13 @@ class InvestorFit(BaseModel):
     lock_in_years: float | None = None
     min_sip_amount: float | None = None
     min_lumpsum_amount: float | None = None
-    suggested_min_horizon_years: float | None = Field(
-        None, description="Category-based heuristic, not advice"
-    )
 
 
 class Costs(BaseModel):
     ter_pct: float | None = Field(None, description="Latest total expense ratio of this plan, %")
     ter_as_of_date: date | None = Field(None, description="Month of the latest TER")
     ter_source: str | None = Field(None, description="Provenance of `ter_pct`")
-    base_expense_ratio_pct: float | None = Field(
+    ber_pct: float | None = Field(
         None, description="Base expense ratio, % (AMFI; excludes brokerage, levies and GST)"
     )
     ter_direct_pct: float | None = None

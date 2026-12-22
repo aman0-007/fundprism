@@ -3,8 +3,8 @@ from fastapi import APIRouter, Query
 from app.core.cache import cache_key
 from app.routes.common import (
     NOT_FOUND,
+    ComparisonPeriod,
     EndDate,
-    LongPeriod,
     SchemeCode,
     StartDate,
     cached_model,
@@ -35,7 +35,7 @@ router = APIRouter(prefix="/api/v1/funds", tags=["Fund Performance"])
 )
 def benchmark_comparison(
     scheme_code: SchemeCode,
-    period: LongPeriod = "MAX",
+    period: ComparisonPeriod = "MAX",
     start_date: StartDate = None,
     end_date: EndDate = None,
 ) -> BenchmarkComparisonResponse:

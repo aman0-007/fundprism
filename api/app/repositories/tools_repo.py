@@ -50,8 +50,8 @@ def get_portfolio_overlap(
         WITH latest_a AS ({_LATEST_SNAPSHOT_SQL}),
         latest_b AS ({_LATEST_SNAPSHOT_SQL})
         SELECT
-            a.stock_isin,
-            COALESCE(NULLIF(a.stock_name, ''), m.security_name, a.stock_isin) AS stock_name,
+            a.stock_isin AS isin,
+            COALESCE(NULLIF(a.stock_name, ''), m.security_name, a.stock_isin) AS security_name,
             COALESCE(a.sector, m.sector) AS sector,
             a.weight_pct AS weight_a_pct,
             b.weight_pct AS weight_b_pct,

@@ -3,19 +3,6 @@ from typing import Any
 from app.repositories.common import fetch_all, fetch_one
 
 
-def get_month_end_navs(scheme_code: int) -> list[dict[str, Any]]:
-    return fetch_all(
-        """
-        SELECT DISTINCT ON (date_trunc('month', nav_date))
-            (date_trunc('month', nav_date) + INTERVAL '1 month - 1 day')::date AS month_end,
-            nav
-        FROM nav_history WHERE scheme_code = %s
-        ORDER BY date_trunc('month', nav_date), nav_date DESC;
-        """,
-        (scheme_code,),
-    )
-
-
 def get_managers(parent_fund_id: str) -> list[dict[str, Any]]:
     return fetch_all(
         """

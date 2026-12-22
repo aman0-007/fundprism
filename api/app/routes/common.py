@@ -8,7 +8,11 @@ from fastapi import HTTPException, Path, Query
 from pydantic import BaseModel, TypeAdapter
 
 from app.core.cache import cached
-from app.repositories.common import LONG_PERIOD_PATTERN, PERIOD_PATTERN
+from app.repositories.common import (
+    COMPARISON_PERIOD_PATTERN,
+    LONG_PERIOD_PATTERN,
+    PERIOD_PATTERN,
+)
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -16,7 +20,13 @@ SchemeCode = Annotated[int, Path(description="AMFI scheme code", examples=[12263
 Period = Annotated[
     str,
     Query(pattern=PERIOD_PATTERN,
-          description="Window ending at the latest data point: 1M, 6M, 1Y, 3Y, 5Y or MAX"),
+          description="Window ending at the latest data point: 1M, 3M, 6M, 1Y, 2Y, 3Y, 5Y, "
+                      "7Y, 10Y or MAX"),
+]
+ComparisonPeriod = Annotated[
+    str,
+    Query(pattern=COMPARISON_PERIOD_PATTERN,
+          description="Window ending at the latest NAV: 1Y, 2Y, 3Y, 5Y, 7Y, 10Y or MAX"),
 ]
 LongPeriod = Annotated[
     str, Query(pattern=LONG_PERIOD_PATTERN, description="1Y, 3Y, 5Y or MAX")

@@ -1,9 +1,10 @@
 """
 Fail-open Redis cache for read-heavy endpoints.
 
-All keys live under ``fundprism:`` so the worker can invalidate them with a prefix scan
-(see worker/core/cache.py) after each data refresh. Any Redis failure degrades to a cache
-miss; it never fails a request.
+All keys live under ``fundprism:v2:`` (bumped with each breaking response change, so replies
+cached by an older API version are never served). The worker invalidates everything under
+``fundprism:`` with a prefix scan (see worker/core/cache.py) after each data refresh. Any
+Redis failure degrades to a cache miss; it never fails a request.
 """
 
 import json
@@ -18,7 +19,7 @@ from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-CACHE_PREFIX = "fundprism:"
+CACHE_PREFIX = "fundprism:v2:"
 DEFAULT_TTL_SEC = 43200  # 12 hours (data changes at most nightly; worker also invalidates)
 
 T = TypeVar("T")
@@ -48,7 +49,7 @@ def get_redis() -> redis.Redis | None:
 
 
 def cache_key(*parts: Any) -> str:
-    """Builds a namespaced key, e.g. cache_key("nav", 122639, "5Y") -> 'fundprism:nav:122639:5Y'."""
+    """Namespaced key, e.g. cache_key("nav", 122639, "5Y") -> 'fundprism:v2:nav:122639:5Y'."""
     return CACHE_PREFIX + ":".join("" if p is None else str(p) for p in parts)
 
 

@@ -4,8 +4,12 @@ from typing import Any
 from app.core.db import get_connection
 
 # Calendar-day lookbacks for the period presets accepted by the API.
-PERIOD_DAYS: dict[str, int] = {"1M": 31, "6M": 183, "1Y": 366, "3Y": 1096, "5Y": 1827}
-PERIOD_PATTERN = "^(1M|6M|1Y|3Y|5Y|MAX)$"
+PERIOD_DAYS: dict[str, int] = {
+    "1M": 31, "3M": 92, "6M": 183, "1Y": 366, "2Y": 731, "3Y": 1096, "5Y": 1827,
+    "7Y": 2557, "10Y": 3653,
+}
+PERIOD_PATTERN = "^(1M|3M|6M|1Y|2Y|3Y|5Y|7Y|10Y|MAX)$"
+COMPARISON_PERIOD_PATTERN = "^(1Y|2Y|3Y|5Y|7Y|10Y|MAX)$"
 LONG_PERIOD_PATTERN = "^(1Y|3Y|5Y|MAX)$"
 
 

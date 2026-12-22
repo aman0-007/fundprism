@@ -77,7 +77,7 @@ def simulate_investment(rows: list[dict], mode: str, amount: float) -> dict:
         cashflows.append((rows[0]["nav_date"], -amount))
         for idx, r in enumerate(rows):
             if idx % 5 == 0:
-                series.append(BacktestPoint(nav_date=r["nav_date"],
+                series.append(BacktestPoint(date=r["nav_date"],
                                             invested=round(total_invested, 2),
                                             value=round(units * float(r["nav"]), 2)))
     else:
@@ -91,13 +91,13 @@ def simulate_investment(rows: list[dict], mode: str, amount: float) -> dict:
             units += amount / nav
             total_invested += amount
             cashflows.append((dt, -amount))
-            series.append(BacktestPoint(nav_date=dt, invested=round(total_invested, 2),
+            series.append(BacktestPoint(date=dt, invested=round(total_invested, 2),
                                         value=round(units * nav, 2)))
 
     final_date = rows[-1]["nav_date"]
     final_val = round(units * float(rows[-1]["nav"]), 2)
-    if not series or series[-1].nav_date != final_date:
-        series.append(BacktestPoint(nav_date=final_date, invested=round(total_invested, 2),
+    if not series or series[-1].date != final_date:
+        series.append(BacktestPoint(date=final_date, invested=round(total_invested, 2),
                                     value=final_val))
     cashflows.append((final_date, final_val))
     return {

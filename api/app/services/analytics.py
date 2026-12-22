@@ -88,7 +88,7 @@ def _rolling_vol_1y(
         mean = sum(window) / n
         var = sum((x - mean) ** 2 for x in window) / (n - 1)
         vol_pct = math.sqrt(var) * sqrt_p * 100.0
-        series.append({"date": cur_dt.isoformat(), "volatility_pct": round(vol_pct, 2)})
+        series.append({"date": cur_dt, "value": round(vol_pct, 2)})
 
     return series
 

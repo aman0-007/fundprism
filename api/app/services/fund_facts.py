@@ -5,27 +5,13 @@ from datetime import date, timedelta
 from typing import Any
 
 from app.repositories import benchmark_repo, facts_repo, portfolio_repo
-from app.services.tax_rules import suggested_horizon_years, tax_rules_for
+from app.services.tax_rules import tax_rules_for
 
 _DAYS_PER_YEAR = 365.25
 
 
 def build_facts_history(scheme_code: int) -> dict[str, Any]:
-    rows = portfolio_repo.get_facts_history(scheme_code)
-    navs = {(r["month_end"].year, r["month_end"].month): float(r["nav"])
-            for r in facts_repo.get_month_end_navs(scheme_code)}
-    points = []
-    prev: dict[str, Any] | None = None
-    for r in rows:
-        est = None
-        if prev and r["aum_cr"] is not None and prev["aum_cr"] is not None:
-            key_now = (r["as_of_date"].year, r["as_of_date"].month)
-            key_prev = (prev["as_of_date"].year, prev["as_of_date"].month)
-            if key_now in navs and key_prev in navs and navs[key_prev] > 0:
-                growth = navs[key_now] / navs[key_prev]
-                est = round(float(r["aum_cr"]) - float(prev["aum_cr"]) * growth, 2)
-        points.append({**r, "net_flow_est_cr": est})
-        prev = r
+    points = portfolio_repo.get_facts_history(scheme_code)
     return {
         "scheme_code": scheme_code,
         "as_of_date": points[-1]["as_of_date"] if points else None,
@@ -245,15 +231,12 @@ def build_profile(scheme_code: int) -> dict[str, Any] | None:
             "lock_in_years": p["lock_in_years"],
             "min_sip_amount": p["min_sip_amount"],
             "min_lumpsum_amount": p["min_lumpsum_amount"],
-            "suggested_min_horizon_years": suggested_horizon_years(
-                p["sebi_category"], p["category_group"]
-            ),
         },
         "costs": {
             "ter_pct": own_costs.get("ter_pct"),
             "ter_as_of_date": own_costs.get("ter_as_of_date"),
             "ter_source": own_costs.get("ter_source"),
-            "base_expense_ratio_pct": p["ber_pct"],
+            "ber_pct": p["ber_pct"],
             "ter_direct_pct": costs_by_plan.get("DIRECT", {}).get("ter_pct"),
             "ter_regular_pct": costs_by_plan.get("REGULAR", {}).get("ter_pct"),
             "exit_load_text": p["exit_load_text"],

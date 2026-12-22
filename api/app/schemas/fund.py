@@ -1,9 +1,9 @@
 from datetime import date, datetime
-from typing import Any
 
 from pydantic import BaseModel, Field
 
 from app.schemas.benchmark import BenchmarkSummary
+from app.schemas.common import CalendarReturn, DatedValue, MonthlyReturn
 
 
 class FundVariant(BaseModel):
@@ -69,7 +69,7 @@ class FundDetail(BaseModel):
                     "otherwise a month-end figure from an import",
     )
     ber_pct: float | None = Field(None, description="Base expense ratio, % (AMFI)")
-    total_cost_pct: float | None = Field(
+    ter_pct: float | None = Field(
         None, description="Total expense ratio incl. brokerage, levies and GST, % (AMFI)"
     )
     ter_as_of_date: date | None = Field(None, description="Date of the latest AMFI TER")
@@ -92,7 +92,7 @@ class FundDetail(BaseModel):
 
 
 class NavPoint(BaseModel):
-    nav_date: date
+    date: date
     nav: float
 
 
@@ -109,21 +109,23 @@ class FundChartsResponse(BaseModel):
     updated_at: datetime | None = None
     as_of_date: date | None = Field(None, description="Date of the latest data point")
     source: str = "AMFI / MFapi.in"
-    drawdown: list[dict[str, Any]] = []
-    rolling_1y: list[dict[str, Any]] = []
-    rolling_3y: list[dict[str, Any]] = []
-    rolling_5y: list[dict[str, Any]] = []
-    monthly_heatmap: list[dict[str, Any]] = []
-    calendar_returns: list[dict[str, Any]] = []
+    drawdown: list[DatedValue] = Field(
+        default_factory=list, description="Drawdown from the running peak, % (<= 0)"
+    )
+    rolling_1y: list[DatedValue] = Field(default_factory=list, description="Rolling CAGR, %")
+    rolling_3y: list[DatedValue] = Field(default_factory=list, description="Rolling CAGR, %")
+    rolling_5y: list[DatedValue] = Field(default_factory=list, description="Rolling CAGR, %")
+    monthly_heatmap: list[MonthlyReturn] = []
+    calendar_returns: list[CalendarReturn] = []
 
 
 class HoldingItem(BaseModel):
     as_of_date: date
-    stock_isin: str
-    stock_name: str
+    isin: str
+    security_name: str
     asset_class: str
     sector: str | None = None
-    market_cap: str | None = None
+    market_cap_class: str | None = Field(None, description="LARGE / MID / SMALL")
     weight_pct: float = Field(description="Percent of net assets (0-100)")
     industry: str | None = None
     issuer: str | None = None
@@ -194,7 +196,9 @@ class FundAnalyticsResponse(BaseModel):
     periods_per_year: int
     source: str = "AMFI / MFapi.in"
     var_metrics: VarMetrics
-    rolling_volatility_1y: list[dict[str, Any]] = []
+    rolling_volatility_1y: list[DatedValue] = Field(
+        default_factory=list, description="Annualized volatility of daily returns, %"
+    )
     drawdown_episodes: list[DrawdownEpisode] = []
     stress_scenarios: list[StressScenario] = []
     return_distribution: ReturnDistribution | None = None

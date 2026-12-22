@@ -48,8 +48,10 @@ class Valuation(BaseModel):
 
 
 class StyleBox(BaseModel):
-    size: str | None = Field(None, description="LARGE / MID / SMALL")
-    value: str | None = Field(None, description="VALUE / BLEND / GROWTH vs market valuation")
+    style_size: str | None = Field(None, description="LARGE / MID / SMALL")
+    style_value: str | None = Field(
+        None, description="VALUE / BLEND / GROWTH vs market valuation"
+    )
 
 
 class PortfolioResponse(BaseModel):

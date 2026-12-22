@@ -1,7 +1,8 @@
 from datetime import date, datetime
-from typing import Any
 
 from pydantic import BaseModel, Field
+
+from app.schemas.common import CalendarReturn, DatedValue, MonthlyReturn
 
 
 class BenchmarkSummary(BaseModel):
@@ -20,14 +21,15 @@ class BenchmarkListItem(BenchmarkSummary):
 
 
 class BenchmarkPoint(BaseModel):
-    price_date: date
-    close_value: float
+    date: date
+    value: float = Field(description="Index level")
 
 
 class BenchmarkSeriesResponse(BenchmarkSummary):
     period: str
     as_of_date: date | None = None
     points: list[BenchmarkPoint] = []
+
 
 class BenchmarkConstituent(BaseModel):
     isin: str
@@ -51,8 +53,8 @@ class BenchmarkConstituentsResponse(BenchmarkSummary):
 
 class BenchmarkChartsResponse(BenchmarkSummary):
     updated_at: datetime | None = None
-    monthly_returns: list[dict[str, Any]] = []
-    calendar_returns: list[dict[str, Any]] = []
-    rolling_1y: list[dict[str, Any]] = []
-    rolling_3y: list[dict[str, Any]] = []
-    rolling_5y: list[dict[str, Any]] = []
+    monthly_returns: list[MonthlyReturn] = []
+    calendar_returns: list[CalendarReturn] = []
+    rolling_1y: list[DatedValue] = Field(default_factory=list, description="Rolling CAGR, %")
+    rolling_3y: list[DatedValue] = Field(default_factory=list, description="Rolling CAGR, %")
+    rolling_5y: list[DatedValue] = Field(default_factory=list, description="Rolling CAGR, %")

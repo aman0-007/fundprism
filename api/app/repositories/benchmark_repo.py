@@ -96,12 +96,15 @@ def get_benchmark_series(
         **meta,
         "period": effective_period,
         "as_of_date": points[-1]["price_date"] if points else None,
-        "points": points,
+        "points": [{"date": p["price_date"], "value": p["close_value"]} for p in points],
     }
 
 
 def get_benchmark_chart_series(benchmark_id: int) -> dict[str, Any]:
-    """{series_type: data, "updated_at": max(updated_at)} from benchmark_chart_series."""
+    """
+    {series_type: data, "updated_at": max(updated_at)} from benchmark_chart_series, as
+    stored (rolling points keep their ``rolling_cagr`` key).
+    """
     rows = fetch_all(
         "SELECT series_type, data, updated_at FROM benchmark_chart_series WHERE benchmark_id = %s;",
         (benchmark_id,),
