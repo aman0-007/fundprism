@@ -1,5 +1,7 @@
 """Tests for the v2 corrections (backend_changes.md, section 3)."""
 
+import math
+import random
 from datetime import date, timedelta
 
 import pytest
@@ -352,3 +354,87 @@ def test_new_fields_in_responses() -> None:
             resp = client.get("/api/v1/screener", params={"sort_by": key})
             assert resp.status_code == 200, key
             assert key in resp.json()["items"][0]
+
+
+# --- F6: linked attribution, contributors; A4: yield curve -----------------------------------
+
+def _period(start: date, end: date, nav: float, bench: float, a: float, s: float, i: float,
+            by_security: list | None = None) -> dict:
+    return {"period_start": start, "period_end": end, "benchmark_id": 1,
+            "fund_return_pct": None, "benchmark_return_pct": bench, "allocation_pct": a,
+            "selection_pct": s, "interaction_pct": i, "coverage_pct": 90.0, "by_sector": [],
+            "nav_return_pct": nav, "by_security": by_security or []}
+
+
+def test_f6_linked_parts_add_up_to_gap() -> None:
+    from app.services.portfolio import is_unbroken, link_attribution
+
+    months = [date(2025, m, 28) for m in range(1, 13)]
+    rng = random.Random(11)
+    periods = []
+    for a, b in zip(months, months[1:], strict=False):
+        nav, bench = rng.gauss(1.5, 5.0), rng.gauss(1.2, 5.0)
+        alloc, sel, inter = (rng.gauss(0, 0.8) for _ in range(3))
+        periods.append(_period(a, b, nav, bench, alloc, sel, inter))
+    res = link_attribution(periods)
+    parts = (res["allocation_pct"] + res["selection_pct"] + res["interaction_pct"]
+             + res["other_pct"])
+    assert parts == pytest.approx(res["fund_nav_return_pct"] - res["benchmark_return_pct"],
+                                  abs=0.01)
+    nav_total = math.prod(1 + p["nav_return_pct"] / 100 for p in periods) - 1
+    assert res["fund_nav_return_pct"] == pytest.approx(nav_total * 100, abs=1e-3)
+    assert is_unbroken(periods)
+    assert not is_unbroken(periods[:3] + periods[4:])  # one month missing
+
+
+def test_f6_broken_run_gives_null_cumulative(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import portfolio
+
+    rows = [_period(date(2026, 1, 31), date(2026, 2, 28), 0, 1.0, 0.1, 0.2, 0.0),
+            _period(date(2026, 3, 31), date(2026, 4, 30), 0, 1.0, 0.1, 0.2, 0.0)]
+    monkeypatch.setattr(portfolio.portfolio_repo, "resolve_portfolio_scheme", lambda c: c)
+    monkeypatch.setattr(portfolio.portfolio_repo, "get_attribution", lambda c, n: rows)
+    monkeypatch.setattr(portfolio.fund_repo, "get_nav_history", lambda c, p: [])
+    res = portfolio.build_attribution(1, 12)
+    assert res["cumulative"] is None
+    assert all("by_security" not in p for p in res["periods"])
+
+
+def test_contributors_top_and_bottom() -> None:
+    from app.services.portfolio import top_contributors
+
+    def sec(isin: str, c: float, w: float = 5.0) -> dict:
+        return {"isin": isin, "security_name": isin, "sector": "S", "weight_pct": w,
+                "contribution_pct": c}
+
+    p1 = _period(date(2026, 1, 31), date(2026, 2, 28), 0, 0, 0, 0, 0,
+                 [sec(f"I{k}", float(k - 6)) for k in range(12)])
+    p2 = _period(date(2026, 2, 28), date(2026, 3, 31), 0, 0, 0, 0, 0,
+                 [sec("I0", -1.0, 3.0), sec("I11", 2.0, 7.0)])
+    res = top_contributors([p1, p2])
+    assert [r["isin"] for r in res["top"]] == ["I11", "I10", "I9", "I8", "I7"]
+    assert res["top"][0] == {"isin": "I11", "security_name": "I11", "sector": "S",
+                             "contribution_pct": 7.0, "average_weight_pct": 6.0,
+                             "months_held": 2}
+    assert [r["isin"] for r in res["bottom"]] == ["I0", "I1", "I2", "I3", "I4"]
+    assert res["bottom"][0]["contribution_pct"] == -7.0
+    few = top_contributors([_period(date(2026, 1, 31), date(2026, 2, 28), 0, 0, 0, 0, 0,
+                                    [sec("A", 1.0), sec("B", -1.0)])])
+    assert [r["isin"] for r in few["top"]] == ["A", "B"] and few["bottom"] == []
+
+
+def test_a4_yield_curve(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.repositories import market_repo
+
+    with TestClient(app) as client:
+        body = client.get("/api/v1/market/yield-curve").json()
+        assert set(body) == {"as_of_date", "source", "points"}
+        assert client.get("/api/v1/funds/118989/attribution",
+                          params={"months": 120}).status_code == 200
+        rows = [{"curve_date": date(2026, 12, 18), "maturity_yrs": 10, "yield_pct": 6.7,
+                 "source": "TEST"}]
+        monkeypatch.setattr(market_repo, "get_yield_curve", lambda as_of: rows)
+        body = client.get("/api/v1/market/yield-curve",
+                          params={"as_of": "2026-12-20"}).json()
+        assert body == {"as_of_date": "2026-12-18", "source": "TEST",
+                        "points": [{"maturity_yrs": 10.0, "yield_pct": 6.7}]}

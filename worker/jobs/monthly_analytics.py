@@ -14,7 +14,14 @@ from datetime import date
 
 import pandas as pd
 
-from calculators import Position, brinson_fachler, compute_factor_exposure, compute_peer_ranks
+from calculators import (
+    Position,
+    SecurityReturn,
+    brinson_fachler,
+    compute_factor_exposure,
+    compute_peer_ranks,
+    security_contributions,
+)
 from core import close_pool, get_logger, get_settings
 from core.cache import clear_api_cache
 from core.job_tracking import track_job
@@ -146,6 +153,10 @@ def run_attribution(since: date | None) -> int:
         total_weight = sum(h.weight_pct for h in holdings)
         result = brinson_fachler(fund_pos, bench_pos, total_weight)
         if result is not None:
+            result.by_security = security_contributions([
+                SecurityReturn(h.isin, h.name, h.sector, h.weight_pct, returns[h.isin])
+                for h in holdings if h.isin in returns
+            ])
             upsert_attribution(code, start, end, bench_id, result)
             written += 1
     logger.info("Attribution: %d periods.", written)

@@ -293,6 +293,18 @@ def write_factor_returns(rows: list[dict[str, Any]], source: str) -> int:
     return len(payload)
 
 
+def write_yield_curve(rows: list[dict[str, Any]], source: str) -> int:
+    sql = """
+        INSERT INTO yield_curve (curve_date, maturity_yrs, yield_pct, source)
+        VALUES (%(date)s, %(maturity_yrs)s, %(yield_pct)s, %(source)s)
+        ON CONFLICT (curve_date, maturity_yrs) DO UPDATE SET
+            yield_pct = EXCLUDED.yield_pct, source = EXCLUDED.source;
+    """
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.executemany(sql, [{**r, "source": source} for r in rows])
+    return len(rows)
+
+
 WRITERS: dict[str, Callable[[list[dict[str, Any]], str], int]] = {
     "benchmark_tri": write_benchmark_tri,
     "benchmark_constituents": write_benchmark_constituents,
@@ -303,4 +315,5 @@ WRITERS: dict[str, Callable[[list[dict[str, Any]], str], int]] = {
     "fund_profile": write_fund_profile,
     "risk_free_rates": write_risk_free_rates,
     "factor_returns": write_factor_returns,
+    "yield_curve": write_yield_curve,
 }

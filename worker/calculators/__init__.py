@@ -1,4 +1,9 @@
-from calculators.attribution import Position, brinson_fachler
+from calculators.attribution import (
+    Position,
+    SecurityReturn,
+    brinson_fachler,
+    security_contributions,
+)
 from calculators.drawdown import compute_drawdown, max_drawdown_over
 from calculators.factors import compute_factor_exposure, monthly_returns_pct
 from calculators.passive import compute_passive_metrics
@@ -31,6 +36,8 @@ __all__ = [
     "compute_factor_exposure",
     "monthly_returns_pct",
     "brinson_fachler",
+    "security_contributions",
+    "SecurityReturn",
     "Holding",
     "Position",
     "RiskFreeCurve",

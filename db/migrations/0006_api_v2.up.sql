@@ -3,6 +3,8 @@
 --   * fund_period_ranks: category returns table (1M ... 10Y), refreshed nightly
 --   * industry_aum_quarterly: AMFI AAUM and estimated flows per category and AMC
 --   * new trailing metrics (2Y / 7Y / 10Y returns, 3Y max drawdown, full-history capture)
+--   * fund_attribution.by_security: monthly contribution of each priced holding
+--   * yield_curve: government bond yields by maturity (reference import)
 
 -- Tax: OVERSEAS_FOF (long term after 24 months) and LISTED_NON_EQUITY (gold, silver and
 -- overseas ETFs: long term after 12 months). Both at 12.5 % long term, slab rate otherwise.
@@ -67,3 +69,17 @@ ALTER TABLE fund_metrics_history
     ADD COLUMN IF NOT EXISTS max_drawdown_3y NUMERIC(8, 4),
     ADD COLUMN IF NOT EXISTS upside_capture_max NUMERIC(10, 4),
     ADD COLUMN IF NOT EXISTS downside_capture_max NUMERIC(10, 4);
+
+-- Monthly contribution of each priced holding (weight x price return), for /attribution.
+ALTER TABLE fund_attribution
+    ADD COLUMN IF NOT EXISTS by_security JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+-- Government bond yield curve (reference dataset `yield_curve`).
+CREATE TABLE IF NOT EXISTS yield_curve (
+    curve_date DATE NOT NULL,
+    maturity_yrs NUMERIC(6, 3) NOT NULL,
+    yield_pct NUMERIC(8, 4) NOT NULL,
+    source VARCHAR(100),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (curve_date, maturity_yrs)
+);

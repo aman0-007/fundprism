@@ -99,6 +99,11 @@ _DATASETS: dict[str, tuple[str, str, str]] = {
         "SELECT MAX(return_date) AS as_of_date, NULL::timestamptz AS updated_at, "
         "COUNT(*) AS rows FROM factor_returns",
     ),
+    "yield_curve": (
+        "Government bond yield curve", "Reference import",
+        "SELECT MAX(curve_date) AS as_of_date, MAX(updated_at) AS updated_at, "
+        "COUNT(*) AS rows FROM yield_curve",
+    ),
     "fund_factor_exposures": (
         "Factor exposures", "Worker monthly analytics",
         "SELECT MAX(as_of_date) AS as_of_date, MAX(calculated_at) AS updated_at, "

@@ -31,6 +31,7 @@ class AttributionResult:
     interaction_pct: float
     coverage_pct: float
     by_sector: list[dict[str, Any]] = field(default_factory=list)
+    by_security: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _sector_table(positions: list[Position]) -> tuple[dict[str, tuple[float, float]], float]:
@@ -104,3 +105,27 @@ def brinson_fachler(
         coverage_pct=round(coverage, 2),
         by_sector=rows,
     )
+
+
+@dataclass(frozen=True)
+class SecurityReturn:
+    isin: str
+    name: str
+    sector: str | None
+    weight: float  # percent of net assets at period start
+    return_pct: float  # price return over the period, percent
+
+
+def security_contributions(items: list[SecurityReturn]) -> list[dict[str, Any]]:
+    """Contribution (% of NAV) of each priced holding over one period: weight x return."""
+    return [
+        {
+            "isin": s.isin,
+            "security_name": s.name,
+            "sector": s.sector,
+            "weight_pct": round(s.weight, 4),
+            "return_pct": round(s.return_pct, 4),
+            "contribution_pct": round(s.weight * s.return_pct / 100.0, 4),
+        }
+        for s in items
+    ]

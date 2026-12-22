@@ -167,15 +167,36 @@ def style_weights(
     return out
 
 
-def estimate_turnover(current: dict[str, float], previous: dict[str, float] | None) -> float | None:
+# Turnover needs prices for at least this share of the previous snapshot's weight.
+MIN_TURNOVER_PRICED_PCT = 80.0
+
+
+def estimate_turnover(
+    current: dict[str, float],
+    previous: dict[str, float] | None,
+    price_returns: dict[str, float] | None = None,
+) -> float | None:
     """
-    One-way monthly turnover estimate (%) from weight changes of non-cash holdings:
-    0.5 x sum(|w_t - w_t-1|). Ignores price drift, so it is an approximation.
+    One-way turnover estimate (%) between two snapshots of non-cash weights (% of NAV).
+
+    The previous weights are first moved by each security's price return over the gap
+    (``price_returns``, %), with the rest of the portfolio (cash, unpriced) held flat, and
+    rescaled so the whole portfolio is 100 again. Then 0.5 x sum(|w_t - drifted w_t-1|).
+    None when less than 80 % of the previous weight is priced.
     """
     if not previous:
         return None
-    keys = set(current) | set(previous)
-    return round(0.5 * sum(abs(current.get(k, 0.0) - previous.get(k, 0.0)) for k in keys), 2)
+    returns = price_returns or {}
+    total = sum(previous.values())
+    priced = sum(w for k, w in previous.items() if k in returns)
+    if total <= 0 or 100.0 * priced / total < MIN_TURNOVER_PRICED_PCT:
+        return None
+    moved = {k: w * (1.0 + returns.get(k, 0.0) / 100.0) for k, w in previous.items()}
+    rest = max(100.0 - total, 0.0)  # cash and anything not listed, held flat
+    scale = 100.0 / (rest + sum(moved.values()))
+    drifted = {k: w * scale for k, w in moved.items()}
+    keys = set(current) | set(drifted)
+    return round(0.5 * sum(abs(current.get(k, 0.0) - drifted.get(k, 0.0)) for k in keys), 2)
 
 
 def compute_portfolio_stats(
@@ -184,6 +205,7 @@ def compute_portfolio_stats(
     previous_weights: dict[str, float] | None = None,
     market_pe: float | None = None,
     market_pb: float | None = None,
+    previous_returns: dict[str, float] | None = None,
 ) -> PortfolioStats:
     equity = [h for h in holdings if h.asset_class == "EQUITY"]
     debt = [h for h in holdings if h.asset_class == "DEBT"]
@@ -251,7 +273,7 @@ def compute_portfolio_stats(
             _style_value(pe, pb, market_pe, market_pb)
             if equity_total >= _MIN_STYLE_EQUITY_PCT else None
         ),
-        turnover_est_pct=estimate_turnover(current_weights, previous_weights),
+        turnover_est_pct=estimate_turnover(current_weights, previous_weights, previous_returns),
         is_complete=lo <= weight_sum <= hi,
         breakdowns={
             "sector": sector_weights,

@@ -111,3 +111,53 @@ def test_f11_holdings_sync_does_not_write_expense_ratio(monkeypatch: pytest.Monk
     monkeypatch.setattr(job.time, "sleep", lambda _s: None)
     job.run_monthly_holdings([101])
     assert calls == [(101, 120.0)]
+
+
+# --- F7: turnover net of price moves --------------------------------------------------------
+
+def test_f7_price_move_without_trades_is_not_turnover() -> None:
+    from calculators.portfolio import estimate_turnover
+
+    previous = {"A": 50.0, "B": 50.0}
+    current = {"A": 60.0 / 1.1, "B": 50.0 / 1.1}  # A up 20 %, nothing traded
+    assert estimate_turnover(current, previous, {"A": 20.0, "B": 0.0}) == 0.0
+    # With cash: 90 % invested, A up 20 % -> A 54, B 45, cash 10 out of 109.
+    previous = {"A": 45.0, "B": 45.0}
+    current = {"A": 100 * 54 / 109, "B": 100 * 45 / 109}
+    assert estimate_turnover(current, previous, {"A": 20.0, "B": 0.0}) == 0.0
+    # A real trade still shows: sell all of B for C.
+    assert estimate_turnover({"A": 50.0, "C": 50.0}, {"A": 50.0, "B": 50.0},
+                             {"A": 0.0, "B": 0.0}) == 50.0
+
+
+def test_f7_turnover_needs_80_pct_priced() -> None:
+    from calculators.portfolio import estimate_turnover
+
+    previous = {"A": 75.0, "B": 25.0}
+    assert estimate_turnover({"A": 75.0, "B": 25.0}, previous, {"A": 0.0}) is None  # 75 %
+    assert estimate_turnover({"A": 80.0, "B": 20.0}, {"A": 80.0, "B": 20.0},
+                             {"A": 0.0}) == 0.0  # 80 %
+    assert estimate_turnover({"A": 1.0}, previous, None) is None
+
+
+# --- contributors and yield curve ------------------------------------------------------------
+
+def test_security_contributions() -> None:
+    from calculators.attribution import SecurityReturn, security_contributions
+
+    rows = security_contributions([SecurityReturn("INE1", "One", "IT", 8.0, -12.5)])
+    assert rows == [{"isin": "INE1", "security_name": "One", "sector": "IT", "weight_pct": 8.0,
+                     "return_pct": -12.5, "contribution_pct": -1.0}]
+
+
+def test_yield_curve_dataset() -> None:
+    from ingest.reference_data import parse_records
+    from repositories.reference_repo import WRITERS
+
+    batch = parse_records("yield_curve", [
+        {"date": "2026-12-18", "tenor_yrs": "0.25", "yield": "5.60"},
+        {"date": "18-12-2026", "tenor_yrs": "10", "yield": "6.71"},
+    ])
+    assert not batch.errors
+    assert [(r["maturity_yrs"], r["yield_pct"]) for r in batch.rows] == [(0.25, 5.6), (10.0, 6.71)]
+    assert "yield_curve" in WRITERS

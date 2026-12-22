@@ -134,7 +134,8 @@ def get_attribution(scheme_code: int, limit: int) -> list[dict[str, Any]]:
     return fetch_all(
         """
         SELECT period_start, period_end, benchmark_id, fund_return_pct, benchmark_return_pct,
-               allocation_pct, selection_pct, interaction_pct, coverage_pct, by_sector
+               allocation_pct, selection_pct, interaction_pct, coverage_pct, by_sector,
+               by_security
         FROM fund_attribution WHERE scheme_code = %s
         ORDER BY period_end DESC LIMIT %s;
         """,

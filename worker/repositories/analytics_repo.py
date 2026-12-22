@@ -219,10 +219,14 @@ def load_benchmark_equity(scheme_code: int, as_of: date) -> list[Holding]:
     ]
 
 
-def load_previous_weights(scheme_code: int, as_of: date) -> dict[str, float] | None:
-    """Non-cash weights of the snapshot immediately before ``as_of`` (within ~2 months)."""
+def load_previous_weights(
+    scheme_code: int, as_of: date
+) -> tuple[date, dict[str, float]] | None:
+    """
+    (date, non-cash weights) of the snapshot immediately before ``as_of`` (within ~2 months).
+    """
     sql = """
-        SELECT stock_isin, weight_pct
+        SELECT as_of_date, stock_isin, weight_pct
         FROM fund_holdings
         WHERE scheme_code = %(code)s
           AND asset_class <> 'CASH'
@@ -236,7 +240,9 @@ def load_previous_weights(scheme_code: int, as_of: date) -> dict[str, float] | N
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(sql, {"code": scheme_code, "as_of": as_of})
         rows = cur.fetchall()
-    return {r["stock_isin"]: float(r["weight_pct"]) for r in rows} or None
+    if not rows:
+        return None
+    return rows[0]["as_of_date"], {r["stock_isin"]: float(r["weight_pct"]) for r in rows}
 
 
 def load_market_valuation(as_of: date) -> tuple[float | None, float | None]:
@@ -412,8 +418,8 @@ def upsert_attribution(
     sql = """
         INSERT INTO fund_attribution (scheme_code, period_start, period_end, benchmark_id,
             fund_return_pct, benchmark_return_pct, allocation_pct, selection_pct,
-            interaction_pct, coverage_pct, by_sector, calculated_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+            interaction_pct, coverage_pct, by_sector, by_security, calculated_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
         ON CONFLICT (scheme_code, period_end) DO UPDATE SET
             period_start = EXCLUDED.period_start,
             benchmark_id = EXCLUDED.benchmark_id,
@@ -424,6 +430,7 @@ def upsert_attribution(
             interaction_pct = EXCLUDED.interaction_pct,
             coverage_pct = EXCLUDED.coverage_pct,
             by_sector = EXCLUDED.by_sector,
+            by_security = EXCLUDED.by_security,
             calculated_at = NOW();
     """
     with get_connection() as conn, conn.cursor() as cur:
@@ -431,5 +438,6 @@ def upsert_attribution(
             sql,
             (scheme_code, start, end, benchmark_id, res.fund_return_pct,
              res.benchmark_return_pct, res.allocation_pct, res.selection_pct,
-             res.interaction_pct, res.coverage_pct, Jsonb(res.by_sector)),
+             res.interaction_pct, res.coverage_pct, Jsonb(res.by_sector),
+             Jsonb(res.by_security)),
         )

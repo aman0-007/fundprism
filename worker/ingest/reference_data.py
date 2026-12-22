@@ -191,6 +191,18 @@ DATASETS: dict[str, DatasetSpec] = {
             key=("date",),
         ),
         DatasetSpec(
+            "yield_curve",
+            "Government bond yields (%) by residual maturity in years, per date.",
+            (
+                _f("date", "date", required=True, aliases=("curve_date", "as_of_date")),
+                _f("maturity_yrs", "float", required=True, min_value=0.0, max_value=50.0,
+                   aliases=("tenor_yrs", "maturity")),
+                _f("yield_pct", "float", required=True, min_value=-5.0, max_value=25.0,
+                   aliases=("yield", "ytm_pct")),
+            ),
+            key=("date", "maturity_yrs"),
+        ),
+        DatasetSpec(
             "factor_returns",
             "Factor period returns in percent (MKT_RF, SMB, HML, WML, QMJ, LOWVOL, ...).",
             (

@@ -1,5 +1,6 @@
 """Portfolio views assembled from holdings statistics, factsheet facts and benchmark data."""
 
+import math
 from datetime import date
 from typing import Any
 
@@ -10,6 +11,7 @@ from app.services.bonds import (
     maturity_bucket,
     rating_bucket,
 )
+from app.services.series import as_points, value_on_or_before
 
 _TOP_ISSUERS = 15
 
@@ -312,20 +314,103 @@ def build_holding_dates(scheme_code: int) -> dict[str, Any]:
     }
 
 
+_EFFECTS = ("allocation_pct", "selection_pct", "interaction_pct")
+
+
+def _carino_k(r: float, b: float) -> float:
+    """Carino log-linking coefficient for returns given as fractions."""
+    if abs(r - b) < 1e-12:
+        return 1.0 / (1.0 + r)
+    return (math.log1p(r) - math.log1p(b)) / (r - b)
+
+
+def link_attribution(periods: list[dict[str, Any]]) -> dict[str, float] | None:
+    """
+    Carino-linked effects. Each period needs ``nav_return_pct`` (this plan's NAV return),
+    ``benchmark_return_pct`` and the three effects, all in %. The per-period residual
+    (``other``) is linked with the same factors, so the four linked parts add up to the
+    compounded NAV return minus the compounded benchmark return.
+    """
+    if not periods:
+        return None
+    nav = bench = 1.0
+    for p in periods:
+        nav *= 1.0 + p["nav_return_pct"] / 100.0
+        bench *= 1.0 + float(p["benchmark_return_pct"]) / 100.0
+    r_total, b_total = nav - 1.0, bench - 1.0
+    k_total = _carino_k(r_total, b_total)
+    linked = dict.fromkeys(_EFFECTS, 0.0)
+    for p in periods:
+        r, b = p["nav_return_pct"] / 100.0, float(p["benchmark_return_pct"]) / 100.0
+        weight = _carino_k(r, b) / k_total
+        for key in _EFFECTS:
+            linked[key] += float(p[key] or 0.0) / 100.0 * weight
+    gap = r_total - b_total
+    return {
+        "fund_nav_return_pct": round(r_total * 100.0, 4),
+        "benchmark_return_pct": round(b_total * 100.0, 4),
+        **{k: round(v * 100.0, 4) for k, v in linked.items()},
+        "other_pct": round((gap - sum(linked.values())) * 100.0, 4),
+    }
+
+
+def is_unbroken(periods: list[dict[str, Any]]) -> bool:
+    """Each period starts where the previous one ended (no missing month)."""
+    return all(cur["period_start"] == prev["period_end"]
+               for prev, cur in zip(periods, periods[1:], strict=False))
+
+
+def top_contributors(periods: list[dict[str, Any]], n: int = 5) -> dict[str, list]:
+    """Top and bottom ``n`` holdings by summed monthly contribution over ``periods``."""
+    agg: dict[str, dict[str, Any]] = {}
+    for p in periods:
+        for s in p.get("by_security") or []:
+            row = agg.setdefault(s["isin"], {"isin": s["isin"], "security_name": None,
+                                             "sector": None, "contribution_pct": 0.0,
+                                             "weight_sum": 0.0, "months_held": 0})
+            row["security_name"] = s.get("security_name") or row["security_name"]
+            row["sector"] = s.get("sector") or row["sector"]
+            row["contribution_pct"] += float(s["contribution_pct"])
+            row["weight_sum"] += float(s["weight_pct"])
+            row["months_held"] += 1
+    items = [
+        {
+            "isin": r["isin"], "security_name": r["security_name"], "sector": r["sector"],
+            "contribution_pct": round(r["contribution_pct"], 4),
+            "average_weight_pct": round(r["weight_sum"] / r["months_held"], 4),
+            "months_held": r["months_held"],
+        }
+        for r in agg.values()
+    ]
+    items.sort(key=lambda r: r["contribution_pct"], reverse=True)
+    top = items[:n]
+    bottom = sorted(items[n:], key=lambda r: r["contribution_pct"])[:n]
+    return {"top": top, "bottom": bottom}
+
+
 def build_attribution(scheme_code: int, limit: int) -> dict[str, Any]:
     portfolio_code = portfolio_repo.resolve_portfolio_scheme(scheme_code)
     rows = portfolio_repo.get_attribution(portfolio_code, limit) if portfolio_code else []
     rows.sort(key=lambda r: r["period_end"])
-    cumulative = {
-        key: round(sum(float(r[key] or 0.0) for r in rows), 4)
-        for key in ("allocation_pct", "selection_pct", "interaction_pct")
-    } if rows else {}
+    cumulative = None
+    if rows and is_unbroken(rows):
+        nav = as_points(fund_repo.get_nav_history(scheme_code, "MAX"), "nav_date", "nav")
+        linked_rows = []
+        for r in rows:
+            v0 = value_on_or_before(nav, r["period_start"])
+            v1 = value_on_or_before(nav, r["period_end"])
+            if not v0 or v1 is None or r["benchmark_return_pct"] is None:
+                linked_rows = []
+                break
+            linked_rows.append({**r, "nav_return_pct": (v1 / v0 - 1.0) * 100.0})
+        cumulative = link_attribution(linked_rows)
     return {
         "scheme_code": scheme_code,
         "portfolio_scheme_code": portfolio_code,
         "as_of_date": rows[-1]["period_end"] if rows else None,
-        "periods": rows,
+        "periods": [{k: v for k, v in r.items() if k != "by_security"} for r in rows],
         "cumulative": cumulative,
+        "contributors": top_contributors(rows),
     }
 
 

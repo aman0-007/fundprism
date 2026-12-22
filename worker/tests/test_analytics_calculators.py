@@ -93,7 +93,8 @@ def test_portfolio_stats_allocation_ratings_and_style() -> None:
     ]
     stats = compute_portfolio_stats(holdings, date(2026, 11, 30),
                                     previous_weights={"INE000A01011": 50.0},
-                                    market_pe=20.0, market_pb=3.0)
+                                    market_pe=20.0, market_pb=3.0,
+                                    previous_returns={"INE000A01011": 0.0})
     assert stats.is_complete
     assert (stats.equity_pct, stats.debt_pct, stats.cash_pct) == (70.0, 20.0, 10.0)
     assert stats.top10_pct == 90.0

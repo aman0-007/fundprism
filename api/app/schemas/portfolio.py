@@ -1,5 +1,4 @@
 from datetime import date
-from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -158,28 +157,77 @@ class HoldingDatesResponse(BaseModel):
     as_of_dates: list[date] = []
 
 
-class AttributionPeriod(BaseModel):
-    period_start: date
-    period_end: date
-    benchmark_id: int
+class SectorAttribution(BaseModel):
+    sector: str
+    fund_weight_pct: float | None = None
+    benchmark_weight_pct: float | None = None
     fund_return_pct: float | None = None
     benchmark_return_pct: float | None = None
     allocation_pct: float | None = None
     selection_pct: float | None = None
     interaction_pct: float | None = None
+
+
+class AttributionPeriod(BaseModel):
+    period_start: date
+    period_end: date
+    benchmark_id: int
+    fund_return_pct: float | None = Field(
+        None, description="Price return of the fund's priced, sector-mapped equity, %"
+    )
+    benchmark_return_pct: float | None = Field(
+        None, description="Price return of the benchmark's constituents, %"
+    )
+    allocation_pct: float | None = None
+    selection_pct: float | None = None
+    interaction_pct: float | None = None
     coverage_pct: float | None = None
-    by_sector: list[dict[str, Any]] = []
+    by_sector: list[SectorAttribution] = []
+
+
+class AttributionCumulative(BaseModel):
+    fund_nav_return_pct: float = Field(description="Compounded NAV return of this plan, %")
+    benchmark_return_pct: float = Field(description="Compounded benchmark return, %")
+    allocation_pct: float
+    selection_pct: float
+    interaction_pct: float
+    other_pct: float = Field(
+        description="fund_nav_return_pct - benchmark_return_pct - the three effects: cash, "
+                    "costs, dividends and unpriced holdings"
+    )
+
+
+class Contributor(BaseModel):
+    isin: str
+    security_name: str | None = None
+    sector: str | None = None
+    contribution_pct: float = Field(
+        description="Sum of monthly weight x price return over the returned periods, % of NAV"
+    )
+    average_weight_pct: float = Field(description="Average weight in the months held, %")
+    months_held: int
+
+
+class Contributors(BaseModel):
+    top: list[Contributor] = Field(default_factory=list, description="5 largest contributions")
+    bottom: list[Contributor] = Field(
+        default_factory=list, description="5 smallest contributions (most negative first)"
+    )
 
 
 class AttributionResponse(BaseModel):
     scheme_code: int
     portfolio_scheme_code: int | None = None
-    method: str = "Brinson-Fachler, monthly, equity sleeve, price returns"
+    method: str = "Brinson-Fachler, monthly, equity sleeve, price returns; Carino-linked"
     as_of_date: date | None = None
     periods: list[AttributionPeriod] = []
-    cumulative: dict[str, float] = Field(
-        default_factory=dict, description="Arithmetic sum of effects over the returned periods"
+    cumulative: AttributionCumulative | None = Field(
+        None,
+        description="Effects linked over the returned periods (Carino), so the parts add up "
+                    "to the gap. Null when the months are not one unbroken run or a NAV is "
+                    "missing.",
     )
+    contributors: Contributors = Field(default_factory=Contributors)
 
 
 class FactorBeta(BaseModel):

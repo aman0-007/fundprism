@@ -77,13 +77,16 @@ def get_holding_dates(scheme_code: SchemeCode) -> HoldingDatesResponse:
 @router.get(
     "/{scheme_code}/attribution",
     response_model=AttributionResponse,
-    summary="Monthly Brinson-Fachler sector attribution vs benchmark (equity sleeve)",
+    summary="Monthly Brinson-Fachler sector attribution vs benchmark (equity sleeve), linked "
+            "over the period, with top and bottom contributors",
     description="Needs benchmark constituents, security sectors and prices (reference "
-                "imports). Periods with < 70% priced coverage are skipped.",
+                "imports). Periods with < 70% priced coverage are skipped. `cumulative` links "
+                "the monthly effects (Carino) against this plan's NAV return; it is null when "
+                "a month is missing in the run.",
 )
 def get_attribution(
     scheme_code: SchemeCode,
-    months: int = Query(12, ge=1, le=60, description="Most recent months to return"),
+    months: int = Query(12, ge=1, le=120, description="Most recent months to return"),
 ) -> AttributionResponse:
     return cached_model(
         cache_key("attribution", scheme_code, months),

@@ -29,6 +29,7 @@ docker compose --profile tools run --rm worker python -m jobs.import_reference_d
 | `fund_profile` | `scheme_code` (+ `launch_date, exit_load_*, min_sip_amount, min_lumpsum_amount, lock_in_years, official_benchmark, sid_url, kim_url, riskometer, tax_treatment, merged_into_scheme_code`) | regulatory, cost, investor-fit fields; official benchmark mapping |
 | `risk_free_rates` | `date, rate_pct` | Sharpe, Sortino, alpha, Treynor |
 | `factor_returns` | `factor_code, date, return_pct` (+ `frequency` D/M) | factor exposure |
+| `yield_curve` | `date, maturity_yrs, yield_pct` | government bond yield curve |
 
 ## Benchmark codes used by the mapping rules
 

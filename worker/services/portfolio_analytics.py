@@ -7,6 +7,7 @@ from repositories.analytics_repo import (
     load_enriched_holdings,
     load_market_valuation,
     load_previous_weights,
+    load_prices,
     upsert_portfolio_stats,
 )
 
@@ -25,6 +26,12 @@ class MarketValuationCache:
         return self._cache[as_of]
 
 
+def _price_returns(isins: list[str], start: date, end: date) -> dict[str, float]:
+    """Price return (%) between two dates for every ISIN priced at both."""
+    p0, p1 = load_prices(isins, start), load_prices(isins, end)
+    return {isin: (p1[isin] / price - 1.0) * 100.0 for isin, price in p0.items() if isin in p1}
+
+
 def refresh_portfolio_stats(
     snapshots: list[tuple[int, date]], market: MarketValuationCache | None = None
 ) -> int:
@@ -37,12 +44,15 @@ def refresh_portfolio_stats(
             if not holdings:
                 continue
             market_pe, market_pb = market.get(as_of)
+            previous = load_previous_weights(scheme_code, as_of)
             stats = compute_portfolio_stats(
                 holdings,
                 as_of,
-                previous_weights=load_previous_weights(scheme_code, as_of),
+                previous_weights=previous[1] if previous else None,
                 market_pe=market_pe,
                 market_pb=market_pb,
+                previous_returns=_price_returns(list(previous[1]), previous[0], as_of)
+                if previous else None,
             )
             stats.breakdowns["benchmark_style"] = style_weights(
                 load_benchmark_equity(scheme_code, as_of), market_pe, market_pb

@@ -1,4 +1,6 @@
 -- Reverts 0006 (drops only objects created by 0006)
+DROP TABLE IF EXISTS yield_curve;
+ALTER TABLE fund_attribution DROP COLUMN IF EXISTS by_security;
 ALTER TABLE fund_metrics_history
     DROP COLUMN IF EXISTS downside_capture_max,
     DROP COLUMN IF EXISTS upside_capture_max,
