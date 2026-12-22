@@ -6,9 +6,10 @@ from core import close_pool, get_logger
 from core.cache import clear_api_cache
 from core.config import get_settings
 from core.job_tracking import track_job
+from domain.holdings import is_complete
 from ingest.holdings_client import HoldingsFetchError, fetch_scheme_holdings
 from repositories.fund_repo import get_active_growth_scheme_codes
-from repositories.holdings_repo import update_fund_aum, upsert_fund_holdings
+from repositories.holdings_repo import replace_fund_holdings, update_fund_aum
 from repositories.reference_repo import upsert_fund_facts
 from services.derived_reference import refresh_derived_security_data
 from services.portfolio_analytics import refresh_portfolio_stats
@@ -35,12 +36,24 @@ def _record_monthly_facts(result: dict) -> None:
     )
 
 
+def _log_coverage(incomplete: list[tuple[int, float]], empty: list[int]) -> None:
+    if incomplete:
+        logger.warning(
+            "%d schemes have incomplete holdings (weights outside 95-105%%): %s",
+            len(incomplete), ", ".join(f"{code} ({total:.2f}%)" for code, total in incomplete),
+        )
+    if empty:
+        logger.warning("%d schemes have no holdings: %s", len(empty), " ".join(map(str, empty)))
+
+
 def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
     codes = scheme_codes or get_active_growth_scheme_codes()
     logger.info("=== Monthly Holdings Sync Started for %d schemes ===", len(codes))
 
     delay = get_settings().holdings_request_delay_s
     failed: list[int] = []
+    incomplete: list[tuple[int, float]] = []
+    empty: list[int] = []
 
     with track_job("monthly_holdings") as run:
         synced = 0
@@ -53,11 +66,17 @@ def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
             except HoldingsFetchError as exc:
                 logger.warning("Holdings fetch failed for %s", exc)
                 failed.append(code)
-                result = None
+                time.sleep(delay)
+                continue
+            if not (result and result["holdings"]):
+                empty.append(code)
             if result:
                 update_fund_aum(code, result["aum_cr"])
                 _record_monthly_facts(result)
-                inserted = upsert_fund_holdings(result["holdings"])
+                total = result.get("weight_total")
+                if result["holdings"] and not is_complete(total):
+                    incomplete.append((code, total or 0.0))
+                inserted = replace_fund_holdings(code, result["as_of_date"], result["holdings"])
                 if inserted > 0:
                     synced += 1
                     total_rows += inserted
@@ -71,6 +90,8 @@ def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
         run.record("holding_rows", total_rows)
         run.record("portfolio_stats", stats_written)
         run.record("fetch_failed", len(failed))
+        run.record("incomplete", len(incomplete))
+        run.record("no_holdings", len(empty))
 
     # Clear API cache after holdings sync
     clear_api_cache()
@@ -82,6 +103,7 @@ def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
         total_rows,
         stats_written,
     )
+    _log_coverage(incomplete, empty)
     if failed:
         logger.warning(
             "%d schemes failed to fetch; re-run them with:\n"

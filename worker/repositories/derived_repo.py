@@ -263,3 +263,50 @@ def write_derived_cap_classes(classes: dict[str, str], source: str) -> int:
             [(isin, cls, source) for isin, cls in classes.items()],
         )
     return len(classes)
+
+
+def latest_constituents(benchmark_id: int) -> tuple[date | None, list[dict[str, Any]]]:
+    """(as-of date, rows) of a benchmark's latest constituent snapshot, any source."""
+    rows = _fetch(
+        """
+        SELECT as_of_date, isin, security_name, sector, weight_pct
+        FROM benchmark_constituents
+        WHERE benchmark_id = %s
+          AND as_of_date = (SELECT MAX(as_of_date) FROM benchmark_constituents
+                            WHERE benchmark_id = %s);
+        """,
+        (benchmark_id, benchmark_id),
+    )
+    return (rows[0]["as_of_date"] if rows else None), rows
+
+
+def has_constituents_other_than(benchmark_id: int, source: str) -> bool:
+    rows = _fetch(
+        "SELECT 1 FROM benchmark_constituents WHERE benchmark_id = %s "
+        "AND (source IS NULL OR source <> %s) LIMIT 1;",
+        (benchmark_id, source),
+    )
+    return bool(rows)
+
+
+def replace_blend_constituents(
+    benchmark_id: int, as_of: date | None, rows: list[dict[str, Any]], source: str
+) -> int:
+    """Replaces every ``source`` (blend) snapshot of the benchmark; [] just removes them."""
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "DELETE FROM benchmark_constituents WHERE benchmark_id = %s AND source = %s;",
+            (benchmark_id, source),
+        )
+        if rows and as_of is not None:
+            cur.executemany(
+                """
+                INSERT INTO benchmark_constituents
+                    (benchmark_id, as_of_date, isin, security_name, sector, weight_pct, source)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (benchmark_id, as_of_date, isin) DO NOTHING;
+                """,
+                [(benchmark_id, as_of, r["isin"], r.get("security_name"), r.get("sector"),
+                  r["weight_pct"], source) for r in rows],
+            )
+    return len(rows) if as_of is not None else 0

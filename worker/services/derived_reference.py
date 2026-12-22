@@ -7,6 +7,7 @@ precedence and is never overwritten.
 * risk-free rate from the longest-running liquid fund
 * factor returns (market, size, value, momentum, quality, low-vol) from index proxies
 * benchmark constituents from proxy index funds' monthly portfolios
+* Nifty LargeMidcap 250 constituents as 50 % Nifty 100 + 50 % Nifty Midcap 150 (fallback)
 * SEBI market-cap classes from Nifty 100 / Midcap 150 / Smallcap 250 membership
 """
 
@@ -14,6 +15,7 @@ from collections import defaultdict
 
 from calculators.derived_reference import (
     CapIndexSets,
+    blend_constituents,
     constituents_from_holdings,
     factor_spreads,
     market_cap_classes,
@@ -32,13 +34,16 @@ from repositories.derived_repo import (
     choose_liquid_fund,
     copy_proxy_history,
     get_benchmark_sources,
+    has_constituents_other_than,
     held_domestic_equity_isins,
     imported_factor_codes,
     latest_constituent_members,
+    latest_constituents,
     latest_proxy_fund_holdings,
     list_index_fund_candidates,
     load_index_monthly_returns,
     load_monthly_risk_free_pct,
+    replace_blend_constituents,
     replace_derived_constituents,
     write_derived_cap_classes,
     write_derived_factor_returns,
@@ -52,6 +57,14 @@ SOURCE_RISK_FREE = "DERIVED_LIQUID_FUND"
 SOURCE_FACTORS = "DERIVED_INDEX_PROXY"
 SOURCE_CONSTITUENTS = "DERIVED_PROXY_HOLDINGS"
 SOURCE_CAP_CLASS = "DERIVED_INDEX_MEMBERSHIP"
+SOURCE_BLEND = "DERIVED_BLEND"
+
+# Indices whose company list can be built from others when no real list exists:
+# code -> ((share, leg index code), ...). Nifty LargeMidcap 250 = 50 % Nifty 100 +
+# 50 % Nifty Midcap 150.
+BLENDED_INDICES: dict[str, tuple[tuple[float, str], ...]] = {
+    "NIFTY_LARGEMIDCAP250_TRI": ((50.0, "NIFTY100_TRI"), (50.0, "NIFTY_MIDCAP150_TRI")),
+}
 
 
 def ensure_index_proxies() -> int:
@@ -137,6 +150,37 @@ def derive_benchmark_constituents() -> int:
     return written
 
 
+def derive_blended_constituents() -> int:
+    """
+    Company lists of ``BLENDED_INDICES`` built from their legs' latest lists, only while the
+    index has no real list (official import or its own index fund's holdings), which always
+    wins. Dated at the older leg's date. Stale blends are removed.
+    """
+    benchmarks = get_benchmark_sources()
+    written = 0
+    for code, legs in BLENDED_INDICES.items():
+        if code not in benchmarks:
+            continue
+        bench_id = int(benchmarks[code]["benchmark_id"])
+        if has_constituents_other_than(bench_id, SOURCE_BLEND):
+            replace_blend_constituents(bench_id, None, [], SOURCE_BLEND)
+            continue
+        dates, leg_rows = [], []
+        for share, leg_code in legs:
+            as_of, rows = (latest_constituents(int(benchmarks[leg_code]["benchmark_id"]))
+                           if leg_code in benchmarks else (None, []))
+            dates.append(as_of)
+            leg_rows.append((share, rows))
+        blend = blend_constituents(leg_rows) if all(dates) else []
+        as_of = min(dates) if blend else None
+        n = replace_blend_constituents(bench_id, as_of, blend, SOURCE_BLEND)
+        if n:
+            logger.info("%s @ %s: blended %d companies from %s.", code, as_of, n,
+                        " + ".join(f"{share:g}% {leg}" for share, leg in legs))
+        written += n
+    return written
+
+
 def derive_market_cap_classes() -> int:
     """SEBI cap classes from index membership (imported classes are kept)."""
     classes = market_cap_classes(
@@ -154,5 +198,6 @@ def refresh_derived_security_data() -> dict[str, int]:
     """Constituents then cap classes (cap classes read the constituents)."""
     return {
         "derived_constituents": derive_benchmark_constituents(),
+        "blended_constituents": derive_blended_constituents(),
         "derived_cap_classes": derive_market_cap_classes(),
     }

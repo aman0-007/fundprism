@@ -2,6 +2,8 @@ import hashlib
 import math
 import re
 import time
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
@@ -9,8 +11,9 @@ import httpx
 
 from core.config import get_settings
 from core.logging import get_logger
+from domain.holdings import is_complete
 from domain.isin import asset_class_from_isin, sovereign_issuer
-from ingest.reference_data import parse_date
+from ingest.reference_data import parse_date, parse_number
 
 logger = get_logger(__name__)
 
@@ -22,6 +25,7 @@ _DEBT_KEYWORDS = (
     "certificate of deposit", "cp ", "cd ", "debt",
 )
 MAX_HOLDING_WEIGHT_PCT = 100.0
+_MARKET_CAP_KEYS = ("market_cap", "market_cap_class")
 
 # Multipliers converting the holdings API's AUM figure to INR crore.
 _AUM_UNIT_TO_CRORE = {"crore": 1.0, "lakh": 0.01, "rupee": 1e-7}
@@ -158,6 +162,165 @@ def _get_with_retry(
             time.sleep(wait)
 
 
+# --------------------------------------------------------------------------- weights
+_TOTAL_ROW = re.compile(r"^\s*(grand\s*|sub[\s-]*)?totals?\b|\b(grand|sub[\s-]*)totals?\b",
+                        re.IGNORECASE)
+_FRACTION_MAX_SUM = 1.5          # a list adding up to (0, 1.5] is in fractions of 1
+_DOUBLE_COUNT_SUM = 2.0          # ... unless cash carries an extra 1.0 (fractions + 100 %)
+_DOUBLE_COUNT_TOL = 0.02
+_MIXED_MIN_SUM, _MIXED_MAX_SUM = 5.0, 95.0
+_MIXED_FRACTION_MAX = 0.1        # rows below this are read as fractions in a mixed list
+
+
+@dataclass
+class ParsedHolding:
+    item: dict[str, Any]
+    isin: str
+    name: str
+    has_isin: bool
+    asset_class: str
+    weight: float
+    market_value_cr: float | None = None
+    quantity: float | None = None
+
+
+@dataclass
+class WeightReport:
+    received: int = 0
+    skipped: Counter = field(default_factory=Counter)
+    repairs: list[str] = field(default_factory=list)
+
+
+def _raw_weight(item: dict[str, Any]) -> Any:
+    for key in ("weight_pct", "weight", "percentage"):
+        if item.get(key) is not None:
+            return item[key]
+    return None
+
+
+def _to_weight(raw: Any) -> float | None:
+    """Numbers and text such as ``"9.1%"`` or ``"1,234.5"``; None if unreadable."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int | float):
+        return float(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return parse_number(raw)
+        except ValueError:
+            return None
+    return None
+
+
+def _add(a: float | None, b: float | None) -> float | None:
+    return b if a is None else a if b is None else a + b
+
+
+def normalize_weights(raw_holdings: list[dict[str, Any]]) -> tuple[list[ParsedHolding],
+                                                                    WeightReport]:
+    """
+    Parses provider rows into holdings with percent weights. In order: reads text weights,
+    drops total/subtotal rows, merges rows of the same ISIN (exact repeats skipped), removes
+    a double-counted 1.0 from cash, converts fraction lists to percent (signed sum in
+    (0, 1.5]) and repairs lists that mix fractions with percents. Never changes a list it
+    cannot repair.
+    """
+    report = WeightReport(received=len(raw_holdings))
+    by_isin: dict[str, ParsedHolding] = {}
+    seen_items: dict[str, list[dict[str, Any]]] = {}
+    for item in raw_holdings:
+        name = (item.get("stock_name") or item.get("name") or "").strip()
+        raw = _raw_weight(item)
+        if not name or raw is None:
+            report.skipped["no name or weight"] += 1
+            continue
+        weight = _to_weight(raw)
+        if weight is None:
+            report.skipped["unreadable weight"] += 1
+            continue
+        if _TOTAL_ROW.search(name):
+            report.skipped["total row"] += 1
+            continue
+        # A single holding cannot exceed 100 % of the portfolio (either way, for derivative
+        # shorts); larger values are provider junk such as a quantity in the weight field,
+        # and would also overflow fund_holdings.weight_pct NUMERIC(7,4).
+        if not math.isfinite(weight) or abs(weight) > MAX_HOLDING_WEIGHT_PCT:
+            report.skipped["invalid weight"] += 1
+            continue
+
+        isin = (item.get("isin") or item.get("stock_isin") or "").strip()
+        has_isin = bool(isin and isin != "-")
+        if not has_isin:
+            isin = _synthetic_isin(name)
+        market_value = _extract_float(item, ("market_value_cr", "market_value"))
+        quantity = _extract_float(item, ("quantity", "qty"))
+
+        if isin in by_isin:
+            if item in seen_items[isin]:
+                report.skipped["exact repeat"] += 1
+                continue
+            seen_items[isin].append(item)
+            row = by_isin[isin]
+            row.weight += weight
+            row.market_value_cr = _add(row.market_value_cr, market_value)
+            row.quantity = _add(row.quantity, quantity)
+            report.repairs.append(f"merged duplicate ISIN {isin}")
+            continue
+        seen_items[isin] = [item]
+        by_isin[isin] = ParsedHolding(
+            item=item, isin=isin, name=name, has_isin=has_isin,
+            asset_class=_infer_asset_class(item, name, has_isin), weight=weight,
+            market_value_cr=market_value, quantity=quantity,
+        )
+
+    rows = list(by_isin.values())
+    _fix_double_counted_cash(rows, report)
+    _fix_scale(rows, report)
+    return rows, report
+
+
+def _fix_double_counted_cash(rows: list[ParsedHolding], report: WeightReport) -> None:
+    total = sum(r.weight for r in rows)
+    if abs(total - _DOUBLE_COUNT_SUM) > _DOUBLE_COUNT_TOL:
+        return
+    cash = next((r for r in rows if r.asset_class == "CASH" and r.weight >= 1.0), None)
+    if cash is not None:
+        cash.weight -= 1.0
+        report.repairs.append(f"took 1.0 off cash row '{cash.name}' (list added up to 2.0)")
+
+
+def _fix_scale(rows: list[ParsedHolding], report: WeightReport) -> None:
+    total = sum(r.weight for r in rows)
+    if 0 < total <= _FRACTION_MAX_SUM:
+        for r in rows:
+            r.weight *= 100.0
+        report.repairs.append("fractions: multiplied every row by 100")
+        return
+    if any(r.weight > 1.0 for r in rows) or not _MIXED_MIN_SUM <= total <= _MIXED_MAX_SUM:
+        return
+    small = [r for r in rows if abs(r.weight) < _MIXED_FRACTION_MAX]
+    repaired = total + sum(r.weight * 99.0 for r in small)
+    if small and is_complete(repaired):
+        for r in small:
+            r.weight *= 100.0
+        report.repairs.append(f"mixed units: multiplied {len(small)} rows below "
+                              f"{_MIXED_FRACTION_MAX} by 100")
+
+
+def _log_weight_report(scheme_code: int, report: WeightReport, total: float) -> None:
+    skipped = ", ".join(f"{n} {reason}" for reason, n in sorted(report.skipped.items()))
+    logger.info(
+        "Scheme %d: %d rows received, %d skipped%s, weights add up to %.2f%%%s.",
+        scheme_code, report.received, sum(report.skipped.values()),
+        f" ({skipped})" if skipped else "", total,
+        f"; repairs: {'; '.join(report.repairs)}" if report.repairs else "",
+    )
+
+
+def _is_month_end(d: date) -> bool:
+    return (d + timedelta(days=1)).day == 1
+
+
 def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
     """
     Fetches monthly portfolio holdings, AUM, and expense ratio for a scheme
@@ -198,68 +361,32 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
             scheme_code, as_of,
         )
 
-    parsed_rows: list[tuple[dict[str, Any], str, str, bool, float]] = []
-    skipped = 0
-    for item in raw_holdings:
-        name = (item.get("stock_name") or item.get("name") or "").strip()
-        raw_weight = item.get("weight_pct")
-        if raw_weight is None:
-            raw_weight = item.get("weight")
-        if raw_weight is None:
-            raw_weight = item.get("percentage")
-        if not name or raw_weight is None:
-            skipped += 1
-            continue
-        try:
-            weight_val = float(raw_weight)
-        except (TypeError, ValueError):
-            skipped += 1
-            continue
-
-        isin = (item.get("isin") or item.get("stock_isin") or "").strip()
-        has_isin = bool(isin and isin != "-")
-        if not has_isin:
-            isin = _synthetic_isin(name)
-
-        # A single holding cannot exceed 100 % of the portfolio (either way, for derivative
-        # shorts); larger values are provider junk such as a quantity in the weight field,
-        # and would also overflow fund_holdings.weight_pct NUMERIC(7,4).
-        if not math.isfinite(weight_val) or abs(weight_val) > MAX_HOLDING_WEIGHT_PCT:
-            logger.warning(
-                "Scheme %d: skipped holding '%s' with invalid weight_pct=%s.",
-                scheme_code, name, weight_val,
-            )
-            continue
-
-        parsed_rows.append((item, isin, name, has_isin, weight_val))
-
-    if skipped:
-        logger.info("Scheme %d: skipped %d holdings without name or weight.", scheme_code, skipped)
-
-    # Detect whether weights are fractions (sum <= 1.5) or already percentages
-    total_raw = sum(abs(r[4]) for r in parsed_rows)
-    scale = 100.0 if 0 < total_raw <= 1.5 else 1.0
+    parsed_rows, report = normalize_weights(raw_holdings)
+    total = round(sum(r.weight for r in parsed_rows), 4)
+    _log_weight_report(scheme_code, report, total)
+    if not _is_month_end(as_of):
+        logger.warning("Scheme %d: portfolio date %s is not a month end.", scheme_code, as_of)
 
     normalized_holdings = [
         {
             "scheme_code": scheme_code,
             "as_of_date": as_of,
-            "stock_isin": isin,
-            "stock_name": name,
-            "asset_class": _infer_asset_class(item, name, has_isin),
-            "sector": _extract_str(item, ("sector",)),
-            "market_cap": (_extract_str(item, ("market_cap", "market_cap_class")) or "").upper()
-            or None,
-            "weight_pct": round(weight_val * scale, 4),
-            "industry": _extract_str(item, ("industry",)),
-            "issuer": _extract_str(item, ("issuer", "issuer_name")) or sovereign_issuer(isin),
-            "credit_rating": _extract_str(item, ("rating", "credit_rating")),
-            "maturity_date": _extract_date(item, ("maturity_date", "maturity")),
-            "ytm_pct": _extract_float(item, ("ytm", "ytm_pct", "yield")),
-            "market_value_cr": _extract_float(item, ("market_value_cr", "market_value")),
-            "quantity": _extract_float(item, ("quantity", "qty")),
+            "stock_isin": row.isin,
+            "stock_name": row.name,
+            "asset_class": row.asset_class,
+            "sector": _extract_str(row.item, ("sector",)),
+            "market_cap": (_extract_str(row.item, _MARKET_CAP_KEYS) or "").upper() or None,
+            "weight_pct": round(row.weight, 4),
+            "industry": _extract_str(row.item, ("industry",)),
+            "issuer": _extract_str(row.item, ("issuer", "issuer_name"))
+            or sovereign_issuer(row.isin),
+            "credit_rating": _extract_str(row.item, ("rating", "credit_rating")),
+            "maturity_date": _extract_date(row.item, ("maturity_date", "maturity")),
+            "ytm_pct": _extract_float(row.item, ("ytm", "ytm_pct", "yield")),
+            "market_value_cr": row.market_value_cr,
+            "quantity": row.quantity,
         }
-        for item, isin, name, has_isin, weight_val in parsed_rows
+        for row in parsed_rows
     ]
 
     ber_pct = _extract_float(snapshot, ("expense_ratio", "ter", "ber_pct"))
@@ -274,4 +401,5 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
         "aum_cr": _aum_in_crore(snapshot, payload),
         "ber_pct": ber_pct,
         "holdings": normalized_holdings,
+        "weight_total": total,
     }

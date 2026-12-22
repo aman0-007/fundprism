@@ -44,9 +44,9 @@ _DATASETS: dict[str, tuple[str, str, str]] = {
         "Monthly total expense ratios (rows = plans with a TER in the latest month)",
         "AMFI TER disclosure (monthly, Regular and Direct)",
         "SELECT MAX(as_of_date) AS as_of_date, MAX(updated_at) AS updated_at, "
-        "COUNT(*) FILTER (WHERE as_of_date = (SELECT MAX(as_of_date) FROM fund_facts_monthly "
-        "WHERE ter_source = 'AMFI_TER')) AS rows "
-        "FROM fund_facts_monthly WHERE ter_source = 'AMFI_TER'",
+        "COUNT(DISTINCT scheme_code) FILTER (WHERE as_of_date >= date_trunc('month', "
+        "(SELECT MAX(as_of_date) FROM fund_facts_monthly WHERE ter_source = 'AMFI_TER'))) "
+        "AS rows FROM fund_facts_monthly WHERE ter_source = 'AMFI_TER'",
     ),
     "fund_aum_quarterly": (
         "Quarterly average AUM (rows = plans in the latest quarter)",

@@ -47,6 +47,9 @@ class DatasetSpec:
     fields: tuple[FieldSpec, ...]
     key: tuple[str, ...]
     any_of: tuple[str, ...] = field(default_factory=tuple)  # at least one must be present
+    # Rows sharing a key are added up in this column (exact repeats are skipped) instead of
+    # the last one winning.
+    sum_on_duplicate: str | None = None
 
     def column(self, name: str) -> FieldSpec:
         return next(f for f in self.fields if f.name == name)
@@ -57,6 +60,9 @@ def _f(name: str, kind: str = "str", **kwargs: Any) -> FieldSpec:
 
 
 _PCT = {"min_value": -100.0, "max_value": 100.0}
+RISKOMETER_LEVELS = (
+    "LOW", "LOW TO MODERATE", "MODERATE", "MODERATELY HIGH", "HIGH", "VERY HIGH",
+)
 _SCHEME = _f("scheme_code", "int", required=True, aliases=("amfi_code", "amfi_scheme_code"))
 
 DATASETS: dict[str, DatasetSpec] = {
@@ -143,6 +149,24 @@ DATASETS: dict[str, DatasetSpec] = {
             key=("scheme_code", "as_of_date"),
         ),
         DatasetSpec(
+            "fund_holdings",
+            "A scheme's full portfolio on a date (weights in percent; the list must add up to "
+            "95-105 %). Replaces the stored list for that date; for schemes the holdings API "
+            "does not cover fully.",
+            (
+                _SCHEME,
+                _f("as_of_date", "date", required=True, aliases=("portfolio_date",)),
+                _f("isin", required=True, upper=True, aliases=("stock_isin",)),
+                _f("security_name", required=True, aliases=("name", "stock_name")),
+                _f("asset_class", upper=True, choices=("EQUITY", "DEBT", "CASH", "OTHER")),
+                _f("industry"),
+                _f("weight_pct", "float", required=True, **_PCT,
+                   aliases=("weight", "percentage")),
+            ),
+            key=("scheme_code", "as_of_date", "isin"),
+            sum_on_duplicate="weight_pct",
+        ),
+        DatasetSpec(
             "fund_managers",
             "Fund manager assignments (scheme_code or parent_fund_id) with start/end dates.",
             (
@@ -172,7 +196,7 @@ DATASETS: dict[str, DatasetSpec] = {
                 _f("official_benchmark", aliases=("benchmark",)),
                 _f("sid_url"),
                 _f("kim_url"),
-                _f("riskometer", upper=True),
+                _f("riskometer", upper=True, choices=RISKOMETER_LEVELS),
                 _f("tax_treatment", upper=True,
                    choices=("EQUITY", "DEBT_SLAB", "HYBRID_NON_EQUITY", "OVERSEAS_FOF",
                             "LISTED_NON_EQUITY")),
@@ -321,6 +345,7 @@ def parse_records(dataset: str, records: list[dict[str, Any]]) -> ParsedBatch:
     rows: list[dict[str, Any]] = []
     errors: list[str] = []
     seen: dict[tuple, int] = {}
+    seen_rows: dict[tuple, list[dict[str, Any]]] = {}
     for line_no, raw in enumerate(records, start=2):
         try:
             row: dict[str, Any] = dict.fromkeys(f.name for f in spec.fields)
@@ -337,10 +362,17 @@ def parse_records(dataset: str, records: list[dict[str, Any]]) -> ParsedBatch:
             errors.append(f"row {line_no}: {exc}")
             continue
         key = tuple(row.get(k) for k in spec.key)
-        if key in seen:
+        if key in seen and spec.sum_on_duplicate:
+            kept = rows[seen[key]]
+            if row not in seen_rows[key]:  # exact repeats are skipped
+                seen_rows[key].append(row)
+                col = spec.sum_on_duplicate
+                kept[col] = (kept[col] or 0) + (row[col] or 0)
+        elif key in seen:
             rows[seen[key]] = row  # last occurrence wins
         else:
             seen[key] = len(rows)
+            seen_rows[key] = [dict(row)]
             rows.append(row)
 
     if records and len(errors) / len(records) > MAX_ERROR_RATIO:

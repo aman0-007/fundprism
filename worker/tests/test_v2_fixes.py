@@ -103,7 +103,7 @@ def test_f11_holdings_sync_does_not_write_expense_ratio(monkeypatch: pytest.Monk
         "ber_pct": 0.65, "holdings": []})
     monkeypatch.setattr(job, "update_fund_aum", lambda *a: calls.append(a))
     monkeypatch.setattr(job, "upsert_fund_facts", lambda *_a: None)
-    monkeypatch.setattr(job, "upsert_fund_holdings", lambda _rows: 0)
+    monkeypatch.setattr(job, "replace_fund_holdings", lambda *_a: 0)
     monkeypatch.setattr(job, "refresh_derived_security_data", lambda: {})
     monkeypatch.setattr(job, "refresh_portfolio_stats", lambda _s: 0)
     monkeypatch.setattr(job, "track_job", fake_job)

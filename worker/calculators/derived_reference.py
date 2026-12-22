@@ -155,3 +155,38 @@ def constituents_from_holdings(
         }
         for h in equity
     ]
+
+
+def blend_constituents(
+    legs: Iterable[tuple[float, Iterable[Mapping[str, object]]]],
+) -> list[dict[str, object]]:
+    """
+    A blended index list from ``(share, constituents)`` legs, e.g. 50 % Nifty 100 + 50 %
+    Nifty Midcap 150. Each leg is first scaled to 100; companies in several legs are added
+    up and the result is scaled to exactly 100 (any rounding residue goes to the largest
+    line). Returns [] if any leg is empty.
+    """
+    merged: dict[str, dict[str, object]] = {}
+    for share, members in legs:
+        rows = [m for m in members if float(m.get("weight_pct") or 0) > 0]
+        leg_total = sum(float(m["weight_pct"]) for m in rows)
+        if leg_total <= 0:
+            return []
+        for m in rows:
+            isin = str(m["isin"])
+            weight = share * float(m["weight_pct"]) / leg_total
+            if isin in merged:
+                merged[isin]["weight_pct"] = float(merged[isin]["weight_pct"]) + weight
+            else:
+                merged[isin] = {"isin": isin, "security_name": m.get("security_name"),
+                                "sector": m.get("sector"), "weight_pct": weight}
+    total = sum(float(r["weight_pct"]) for r in merged.values())
+    if total <= 0:
+        return []
+    out = sorted(merged.values(), key=lambda r: -float(r["weight_pct"]))
+    for r in out:
+        r["weight_pct"] = round(float(r["weight_pct"]) * 100.0 / total, 4)
+    out[0]["weight_pct"] = round(
+        float(out[0]["weight_pct"]) + 100.0 - sum(float(r["weight_pct"]) for r in out), 4
+    )
+    return out

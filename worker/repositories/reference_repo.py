@@ -6,6 +6,9 @@ from typing import Any
 
 from core.db import get_connection
 from core.logging import get_logger
+from domain.holdings import is_complete
+from domain.isin import sovereign_issuer
+from ingest.holdings_client import _infer_asset_class
 from repositories.benchmark_repo import (
     delete_benchmark_history,
     get_benchmark_source,
@@ -13,6 +16,7 @@ from repositories.benchmark_repo import (
     upsert_benchmark_history,
 )
 from repositories.fund_repo import refresh_fund_aum_snapshot
+from repositories.holdings_repo import replace_fund_holdings
 
 logger = get_logger(__name__)
 
@@ -185,6 +189,39 @@ def write_fund_facts(rows: list[dict[str, Any]], source: str) -> int:
     return upsert_fund_facts(_known_schemes(rows), source)
 
 
+def write_fund_holdings(rows: list[dict[str, Any]], source: str) -> int:
+    """
+    Each (scheme, date) list replaces the stored one in a single transaction; a list whose
+    weights do not add up to 95-105 % is rejected, and a complete stored list is never
+    replaced by an incomplete one.
+    """
+    lists: dict[tuple[int, Any], list[dict[str, Any]]] = defaultdict(list)
+    for r in _known_schemes(rows):
+        lists[(r["scheme_code"], r["as_of_date"])].append(r)
+
+    written = 0
+    for (code, as_of), items in sorted(lists.items()):
+        total = sum(r["weight_pct"] for r in items)
+        if not is_complete(total):
+            logger.warning("fund_holdings: rejected scheme %d @ %s: weights add up to %.2f%% "
+                           "(need 95-105%%).", code, as_of, total)
+            continue
+        holdings = [
+            {
+                "stock_isin": r["isin"],
+                "stock_name": r["security_name"][:255],
+                "asset_class": r.get("asset_class") or _infer_asset_class(
+                    {"isin": r["isin"]}, r["security_name"], has_isin=True),
+                "industry": r.get("industry"),
+                "issuer": sovereign_issuer(r["isin"]),
+                "weight_pct": round(r["weight_pct"], 4),
+            }
+            for r in items
+        ]
+        written += replace_fund_holdings(code, as_of, holdings)
+    return written
+
+
 def write_fund_managers(rows: list[dict[str, Any]], source: str) -> int:
     codes = {r["scheme_code"] for r in rows if r.get("scheme_code")}
     parents: dict[int, str] = {}
@@ -311,6 +348,7 @@ WRITERS: dict[str, Callable[[list[dict[str, Any]], str], int]] = {
     "security_master": write_security_master,
     "security_valuations": write_security_valuations,
     "fund_facts": write_fund_facts,
+    "fund_holdings": write_fund_holdings,
     "fund_managers": write_fund_managers,
     "fund_profile": write_fund_profile,
     "risk_free_rates": write_risk_free_rates,
