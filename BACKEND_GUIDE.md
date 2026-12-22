@@ -121,6 +121,9 @@ make bootstrap-prod
 # Full AMFI history: quarterly AUM since 2010 + 36 months of TER
 docker compose --profile tools run --rm worker python -m jobs.amfi_disclosures --full
 
+# After any backfill_history run: rebuild the industry AUM/flow table with the new NAVs
+docker compose --profile tools run --rm worker python -m jobs.amfi_disclosures --rebuild-industry
+
 # Peer ranks, category stats, portfolio stats, factor exposures, attribution over full history
 docker compose --profile tools run --rm worker python -m jobs.monthly_analytics --full
 ```
@@ -158,6 +161,7 @@ $W python -m jobs.backfill_history $CODES
 $W                                             # 4/5 quant engine + 10 index proxies (~5 min)
 $W python -m jobs.monthly_holdings <20 scheme codes> 147666 147622 147623   # 5/5
 $W python -m jobs.amfi_disclosures --full      # step 4 (~32 min)
+$W python -m jobs.amfi_disclosures --rebuild-industry   # after backfill_history: flows use NAVs
 $W python -m jobs.monthly_analytics --full     # step 4
 ```
 Limits of a subset: peer groups contain only the loaded AMCs, and portfolio/overlap endpoints answer only for funds with synced holdings (and their sibling plans).
@@ -305,7 +309,7 @@ Open crontab on the VPS (`crontab -e`) and add these schedules (adjust `/path/to
 | `worker/jobs/backfill_history.py` | Resumable MFapi history backfill (`--direct-only`, optional scheme codes) |
 | `worker/jobs/monthly_holdings.py` | Monthly holdings/TER sync for active Direct Growth schemes (optional scheme codes) |
 | `worker/jobs/monthly_analytics.py` | Peer ranks, portfolio stats, factor exposures, attribution (`--full`, `--steps`) |
-| `worker/jobs/amfi_disclosures.py` | AMFI quarterly AUM and monthly TER (`--full`, `--reload`, `--ter-months N`) |
+| `worker/jobs/amfi_disclosures.py` | AMFI quarterly AUM and monthly TER (`--full`, `--reload`, `--ter-months N`, `--rebuild-industry`) |
 | `worker/jobs/import_reference_data.py` | Reference imports (`--list`, `<dataset> <path-or-url>`, `--sync`, `--force`) |
 | `worker/data/reference/README.md` | Dataset formats for the reference drop folder |
 | `worker/tests/` | Returns, risk, validators, domain, ingest, analytics calculators, derived reference, AMFI disclosures, category tables, v2 fixes and new fields |
@@ -339,6 +343,10 @@ $W jobs.monthly_analytics --steps peers,portfolio
 # TER for the last 12 months only
 $W jobs.amfi_disclosures --ter-months 12
 
+# Rebuild industry_aum_quarterly without loading a new quarter (run after backfill_history,
+# whose NAVs the flow estimates use)
+$W jobs.amfi_disclosures --rebuild-industry
+
 # Re-evaluate scheme -> benchmark mapping
 $W jobs.seed_benchmarks --map-only
 
@@ -365,7 +373,7 @@ Reference datasets: `benchmark_tri`, `benchmark_constituents`, `security_master`
 | Market-cap split all `null`, `security_master` / `benchmark_constituents` = 0 | Holdings of the index proxy funds (147666, 147622, 147623) were not synced | Sync those three, or run the full holdings job |
 | Sector charts show one `UNCLASSIFIED` row; attribution has 0 periods | No sector source (holdings API and derived data have none) and no `security_valuations` | Import `security_master` (with `sector`) and `security_valuations` |
 | `/managers` empty; riskometer / exit load / minimums null | `fund_managers` / `fund_profile` not imported | Import those datasets (`worker/data/reference/README.md`) |
-| `turnover_est_monthly_pct` null | Turnover needs prices for ≥ 80 % of the previous snapshot's weight | Import `security_valuations` (`close_price`) |
+| `turnover_est_monthly_pct` null | Turnover needs both disclosures complete (`is_complete`) and prices for ≥ 80 % of the previous snapshot's weight | Import `security_valuations` (`close_price`); partial disclosures have no turnover |
 | `/market/yield-curve` returns `points: []` | No `yield_curve` import | Import the `yield_curve` dataset |
 | Benchmark ids differ between installs | Ids are assigned in insert order (fresh install: NIFTY50 = 1) | Resolve benchmarks by `code` from `GET /api/v1/benchmarks` |
 | API tests fail after a reset | `api/tests` are integration tests against the live DB and need scheme 118989 and 119775 with history, metrics and holdings | Run a bootstrap that includes them (both full and the limited recipe do) |

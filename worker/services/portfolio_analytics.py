@@ -1,6 +1,6 @@
 from datetime import date
 
-from calculators.portfolio import compute_portfolio_stats, style_weights
+from calculators.portfolio import compute_portfolio_stats, is_complete_weight_sum, style_weights
 from core.logging import get_logger
 from repositories.analytics_repo import (
     load_benchmark_equity,
@@ -48,11 +48,14 @@ def refresh_portfolio_stats(
             stats = compute_portfolio_stats(
                 holdings,
                 as_of,
-                previous_weights=previous[1] if previous else None,
+                previous_weights=previous.weights if previous else None,
                 market_pe=market_pe,
                 market_pb=market_pb,
-                previous_returns=_price_returns(list(previous[1]), previous[0], as_of)
+                previous_returns=_price_returns(list(previous.weights), previous.as_of, as_of)
                 if previous else None,
+                previous_is_complete=(
+                    is_complete_weight_sum(previous.weight_sum_pct) if previous else True
+                ),
             )
             stats.breakdowns["benchmark_style"] = style_weights(
                 load_benchmark_equity(scheme_code, as_of), market_pe, market_pb

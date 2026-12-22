@@ -171,6 +171,12 @@ def style_weights(
 MIN_TURNOVER_PRICED_PCT = 80.0
 
 
+def is_complete_weight_sum(weight_sum_pct: float) -> bool:
+    """A disclosure is complete when its weights (cash included) sum to 95-105 %."""
+    lo, hi = _COMPLETE_RANGE
+    return lo <= weight_sum_pct <= hi
+
+
 def estimate_turnover(
     current: dict[str, float],
     previous: dict[str, float] | None,
@@ -206,7 +212,12 @@ def compute_portfolio_stats(
     market_pe: float | None = None,
     market_pb: float | None = None,
     previous_returns: dict[str, float] | None = None,
+    previous_is_complete: bool = True,
 ) -> PortfolioStats:
+    """
+    Turnover is only estimated when both this disclosure and the previous one are complete:
+    a partial list would count missing holdings as trades.
+    """
     equity = [h for h in holdings if h.asset_class == "EQUITY"]
     debt = [h for h in holdings if h.asset_class == "DEBT"]
     non_cash = [h for h in holdings if h.asset_class != "CASH"]
@@ -245,7 +256,7 @@ def compute_portfolio_stats(
     pb, pb_cov = _harmonic_weighted([(h.weight_pct, h.pb) for h in equity])
 
     current_weights = {h.isin: h.weight_pct for h in non_cash}
-    lo, hi = _COMPLETE_RANGE
+    is_complete = is_complete_weight_sum(weight_sum)
     caps_known = any(k in _SIZE_SCORE for k in cap_weights)
 
     def _cap(label: str) -> float | None:
@@ -273,8 +284,11 @@ def compute_portfolio_stats(
             _style_value(pe, pb, market_pe, market_pb)
             if equity_total >= _MIN_STYLE_EQUITY_PCT else None
         ),
-        turnover_est_pct=estimate_turnover(current_weights, previous_weights, previous_returns),
-        is_complete=lo <= weight_sum <= hi,
+        turnover_est_pct=(
+            estimate_turnover(current_weights, previous_weights, previous_returns)
+            if is_complete and previous_is_complete else None
+        ),
+        is_complete=is_complete,
         breakdowns={
             "sector": sector_weights,
             "market_cap": cap_weights,

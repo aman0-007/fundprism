@@ -161,3 +161,107 @@ def test_yield_curve_dataset() -> None:
     assert not batch.errors
     assert [(r["maturity_yrs"], r["yield_pct"]) for r in batch.rows] == [(0.25, 5.6), (10.0, 6.71)]
     assert "yield_curve" in WRITERS
+
+
+# --- Turnover only between complete disclosures; --rebuild-industry ---------------------------
+
+def _snapshot(weights: dict[str, float]) -> list:
+    from calculators.portfolio import Holding
+
+    return [Holding(isin, isin, "CASH" if isin == "CASH" else "EQUITY", w)
+            for isin, w in weights.items()]
+
+
+def test_turnover_null_when_a_disclosure_is_incomplete() -> None:
+    from datetime import date
+
+    from calculators.portfolio import compute_portfolio_stats
+
+    prev = {"A": 50.0, "B": 45.0}
+    returns = {"A": 0.0, "B": 0.0}
+    full = _snapshot({"A": 50.0, "C": 45.0, "CASH": 5.0})
+    stats = compute_portfolio_stats(full, date(2026, 11, 30), previous_weights=prev,
+                                    previous_returns=returns, previous_is_complete=True)
+    assert stats.is_complete and stats.turnover_est_pct == 45.0
+    # Previous disclosure incomplete.
+    stats = compute_portfolio_stats(full, date(2026, 11, 30), previous_weights=prev,
+                                    previous_returns=returns, previous_is_complete=False)
+    assert stats.turnover_est_pct is None
+    # Current disclosure incomplete (weights sum to 60 %).
+    partial = _snapshot({"A": 50.0, "C": 10.0})
+    stats = compute_portfolio_stats(partial, date(2026, 11, 30), previous_weights=prev,
+                                    previous_returns=returns, previous_is_complete=True)
+    assert not stats.is_complete and stats.turnover_est_pct is None
+
+
+def test_previous_snapshot_completeness(monkeypatch) -> None:
+    from datetime import date
+
+    from calculators.portfolio import is_complete_weight_sum
+    from repositories import analytics_repo
+    from services import portfolio_analytics
+
+    assert is_complete_weight_sum(95.0) and is_complete_weight_sum(105.0)
+    assert not is_complete_weight_sum(94.9) and not is_complete_weight_sum(63.2)
+    captured = {}
+    monkeypatch.setattr(portfolio_analytics, "load_enriched_holdings",
+                        lambda c, d: _snapshot({"A": 60.0, "B": 40.0}))
+    monkeypatch.setattr(portfolio_analytics, "load_previous_weights",
+                        lambda c, d: analytics_repo.PreviousSnapshot(
+                            date(2026, 10, 31), {"A": 40.0, "B": 23.0}, 63.0))
+    monkeypatch.setattr(portfolio_analytics, "load_prices", lambda isins, on: {"A": 1, "B": 1})
+    monkeypatch.setattr(portfolio_analytics, "load_benchmark_equity", lambda c, d: [])
+    monkeypatch.setattr(portfolio_analytics, "upsert_portfolio_stats",
+                        lambda c, d, s: captured.setdefault("stats", s))
+
+    class Market:
+        def get(self, as_of):
+            return None, None
+
+    assert portfolio_analytics.refresh_portfolio_stats([(1, date(2026, 11, 30))], Market()) == 1
+    assert captured["stats"].is_complete and captured["stats"].turnover_est_pct is None
+
+
+@pytest.mark.parametrize(
+    ("flag", "quarters", "empty", "rebuilds"),
+    [(False, 0, False, False), (True, 0, False, True), (False, 1, False, True),
+     (False, 0, True, True)],
+)
+def test_rebuild_industry_option(monkeypatch, flag, quarters, empty, rebuilds) -> None:
+    from services import amfi_disclosures as svc
+
+    calls = []
+    monkeypatch.setattr(svc, "sync_quarterly_aum",
+                        lambda **kw: {"aaum_quarters": quarters, "aaum_rows": 0})
+    monkeypatch.setattr(svc, "sync_monthly_ter", lambda *a, **kw: {"ter_months": 0})
+    monkeypatch.setattr(svc, "industry_table_is_empty", lambda: empty)
+    monkeypatch.setattr(svc, "refresh_industry_aum", lambda: calls.append(1) or 7)
+    counts = svc.sync_amfi_disclosures(rebuild_industry=flag)
+    assert bool(calls) is rebuilds
+    assert counts["industry_aum_rows"] == (7 if rebuilds else 0)
+
+
+def test_rebuild_industry_cli_flag(monkeypatch) -> None:
+    from contextlib import contextmanager
+
+    from jobs import amfi_disclosures as job
+
+    seen = {}
+
+    @contextmanager
+    def fake_job(name):
+        class Run:
+            def record(self, k, v):
+                pass
+        yield Run()
+
+    monkeypatch.setattr(job, "track_job", fake_job)
+    monkeypatch.setattr(job, "clear_api_cache", lambda: None)
+    monkeypatch.setattr(job, "sync_amfi_disclosures",
+                        lambda **kw: seen.update(kw) or {"industry_aum_rows": 1})
+    assert job.main(["--rebuild-industry"]) == 0
+    assert seen == {"full": False, "reload": False, "rebuild_industry": True}
+    monkeypatch.setattr(job, "sync_monthly_ter", lambda n, reload: {"ter_months": n})
+    monkeypatch.setattr(job, "refresh_industry_aum", lambda: seen.setdefault("ter_rebuild", 3))
+    assert job.main(["--ter-months", "2", "--rebuild-industry"]) == 0
+    assert seen["ter_rebuild"] == 3

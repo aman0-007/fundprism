@@ -174,11 +174,15 @@ def sync_monthly_ter(
     return {"ter_months": months, "ter_rows": rows, "ter_failed": failed}
 
 
-def sync_amfi_disclosures(full: bool = False, reload: bool = False) -> dict[str, int]:
+def sync_amfi_disclosures(
+    full: bool = False, reload: bool = False, rebuild_industry: bool = False
+) -> dict[str, int]:
     """
     Incremental sync (nightly): AAUM of the latest ``AMFI_AAUM_RECENT_YEARS`` financial years
     and TER of the last ``AMFI_TER_RECENT_MONTHS`` months. ``full`` loads every published
-    AAUM quarter and ``AMFI_TER_HISTORY_MONTHS`` of TER.
+    AAUM quarter and ``AMFI_TER_HISTORY_MONTHS`` of TER. ``industry_aum_quarterly`` is rebuilt
+    when a quarter was loaded, when it is empty, or when ``rebuild_industry`` is set (e.g.
+    after ``backfill_history`` added the NAVs its flow estimates need).
     """
     settings = get_settings()
     aum = sync_quarterly_aum(
@@ -189,6 +193,7 @@ def sync_amfi_disclosures(full: bool = False, reload: bool = False) -> dict[str,
         reload=reload,
     )
     industry = (
-        refresh_industry_aum() if aum["aaum_quarters"] or industry_table_is_empty() else 0
+        refresh_industry_aum()
+        if rebuild_industry or aum["aaum_quarters"] or industry_table_is_empty() else 0
     )
     return {**aum, **ter, "industry_aum_rows": industry}

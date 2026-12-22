@@ -1,7 +1,7 @@
 """Data access for the monthly analytics job (peer ranks, portfolio stats, factors, attribution)."""
 
 from datetime import date
-from typing import Any
+from typing import Any, NamedTuple
 
 import pandas as pd
 from psycopg.types.json import Jsonb
@@ -219,17 +219,18 @@ def load_benchmark_equity(scheme_code: int, as_of: date) -> list[Holding]:
     ]
 
 
-def load_previous_weights(
-    scheme_code: int, as_of: date
-) -> tuple[date, dict[str, float]] | None:
-    """
-    (date, non-cash weights) of the snapshot immediately before ``as_of`` (within ~2 months).
-    """
+class PreviousSnapshot(NamedTuple):
+    as_of: date
+    weights: dict[str, float]  # non-cash weights, % of NAV
+    weight_sum_pct: float  # all rows, cash included
+
+
+def load_previous_weights(scheme_code: int, as_of: date) -> PreviousSnapshot | None:
+    """Snapshot immediately before ``as_of`` (within ~2 months)."""
     sql = """
-        SELECT as_of_date, stock_isin, weight_pct
+        SELECT as_of_date, stock_isin, weight_pct, asset_class
         FROM fund_holdings
         WHERE scheme_code = %(code)s
-          AND asset_class <> 'CASH'
           AND as_of_date = (
               SELECT MAX(as_of_date) FROM fund_holdings
               WHERE scheme_code = %(code)s
@@ -242,7 +243,12 @@ def load_previous_weights(
         rows = cur.fetchall()
     if not rows:
         return None
-    return rows[0]["as_of_date"], {r["stock_isin"]: float(r["weight_pct"]) for r in rows}
+    return PreviousSnapshot(
+        as_of=rows[0]["as_of_date"],
+        weights={r["stock_isin"]: float(r["weight_pct"])
+                 for r in rows if r["asset_class"] != "CASH"},
+        weight_sum_pct=sum(float(r["weight_pct"]) for r in rows),
+    )
 
 
 def load_market_valuation(as_of: date) -> tuple[float | None, float | None]:

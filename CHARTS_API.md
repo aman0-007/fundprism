@@ -178,7 +178,7 @@ Portfolio data exists only for schemes with a holdings disclosure (and their sib
 | # | Chart | Endpoint | Fields | Status |
 | :-- | :--- | :--- | :--- | :-- |
 | 32 | Top-10 concentration trend | `/funds/{c}/portfolio/history` | `points[].as_of_date` → `top10_pct`, `n_equity_holdings` | ✅ (one point per disclosure month) |
-| 33 | Portfolio turnover trend | `/funds/{c}/portfolio/history` | `turnover_est_monthly_pct` (weight changes after moving the old weights by price; `null` when < 80 % of the old weight is priced), `turnover_reported_pct` (factsheet) | ⚠️ needs ≥ 2 disclosures + `security_valuations` prices / factsheet import |
+| 33 | Portfolio turnover trend | `/funds/{c}/portfolio/history` | `turnover_est_monthly_pct` (weight changes after moving the old weights by price; `null` when < 80 % of the old weight is priced or either disclosure is incomplete), `turnover_reported_pct` (factsheet) | ⚠️ needs ≥ 2 disclosures + `security_valuations` prices / factsheet import |
 | 34 | P/E & P/B vs benchmark | `/funds/{c}/portfolio` (+ `/history`) | `valuation.portfolio_pe, portfolio_pb, benchmark_pe, benchmark_pb, category_median_pe, category_median_pb, coverage_pct`; trend `points[].portfolio_pe, portfolio_pb` | ⚠️ needs `security_valuations` |
 | 35 | Cash holding trend | `/funds/{c}/portfolio/history` | `points[].cash_pct` (also `equity_pct`, `debt_pct`) | ✅ |
 

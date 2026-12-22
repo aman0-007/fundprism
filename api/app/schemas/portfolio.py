@@ -112,7 +112,10 @@ class PortfolioResponse(BaseModel):
     valuation: Valuation
     style_box: StyleBox
     turnover_est_monthly_pct: float | None = Field(
-        None, description="0.5 x sum(|weight change|) vs previous disclosure (approximation)"
+        None,
+        description="0.5 x sum(|weight change|) vs the previous disclosure after moving its "
+                    "weights by price (approximation). Null when either disclosure is "
+                    "incomplete or under 80% of the previous weight is priced.",
     )
     turnover_reported_pct: float | None = Field(None, description="Factsheet turnover ratio")
 
