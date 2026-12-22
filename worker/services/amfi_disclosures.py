@@ -37,6 +37,8 @@ from repositories.disclosure_repo import (
     upsert_quarterly_aum,
 )
 from repositories.fund_repo import refresh_fund_aum_snapshot
+from repositories.industry_repo import industry_table_is_empty
+from services.category_tables import refresh_industry_aum
 
 logger = get_logger(__name__)
 
@@ -186,4 +188,7 @@ def sync_amfi_disclosures(full: bool = False, reload: bool = False) -> dict[str,
         settings.amfi_ter_history_months if full else settings.amfi_ter_recent_months,
         reload=reload,
     )
-    return {**aum, **ter}
+    industry = (
+        refresh_industry_aum() if aum["aaum_quarters"] or industry_table_is_empty() else 0
+    )
+    return {**aum, **ter, "industry_aum_rows": industry}

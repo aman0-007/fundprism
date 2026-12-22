@@ -7,9 +7,12 @@ from app.repositories import category_repo
 from app.routes.common import PlanType, cached_list, cached_model
 from app.schemas.category import (
     CategoryItem,
+    CategoryReturnsResponse,
     CategoryStatsResponse,
+    CategoryStressResponse,
     QuartileHeatmapResponse,
 )
+from app.services import categories
 
 router = APIRouter(prefix="/api/v1/categories", tags=["Categories"])
 
@@ -91,4 +94,49 @@ def quartile_heatmap(
         QuartileHeatmapResponse,
         load,
         should_cache=lambda r: bool(r.rows),
+    )
+
+
+@router.get(
+    "/{sebi_category}/returns",
+    response_model=CategoryReturnsResponse,
+    summary="Returns, ranks and quartiles of every fund for 1M to 10Y (one common end date)",
+    description="Computed nightly. Up to 1Y the return is a plain return; longer periods are "
+                "CAGR. Funds without a NAV in the 7 days before the end date are left out, and "
+                "a cell is left out when the fund is too young for the period. `previous_*` is "
+                "the rank at the last completed month end. Peer groups need at least "
+                "MIN_PEER_GROUP_SIZE funds (worker setting, default 5).",
+)
+def category_returns(
+    sebi_category: str = CategoryName, plan_type: PlanType = "DIRECT"
+) -> CategoryReturnsResponse:
+    return cached_model(
+        cache_key("category-returns", sebi_category, plan_type),
+        CategoryReturnsResponse,
+        lambda: CategoryReturnsResponse(
+            **categories.build_category_returns(sebi_category, plan_type)
+        ),
+        should_cache=lambda r: bool(r.funds),
+    )
+
+
+@router.get(
+    "/{sebi_category}/stress",
+    response_model=CategoryStressResponse,
+    summary="Return of every fund in the category during each market stress window",
+    description="Same windows as `/funds/{scheme_code}/analytics`. Returns use each fund's NAV "
+                "on/before the window start and end (within 7 days); funds without both NAVs "
+                "are left out. The benchmark is the one most funds of the category use.",
+)
+def category_stress(
+    sebi_category: str = CategoryName, plan_type: PlanType = "DIRECT"
+) -> CategoryStressResponse:
+    return cached_model(
+        cache_key("category-stress", sebi_category, plan_type),
+        CategoryStressResponse,
+        lambda: CategoryStressResponse(
+            sebi_category=sebi_category, plan_type=plan_type,
+            scenarios=categories.category_stress(sebi_category, plan_type),
+        ),
+        should_cache=lambda r: any(s.funds for s in r.scenarios),
     )

@@ -1,5 +1,7 @@
 -- 0006: API v2 (additive).
 --   * tax treatments for overseas fund-of-funds and listed gold / silver / overseas ETFs
+--   * fund_period_ranks: category returns table (1M ... 10Y), refreshed nightly
+--   * industry_aum_quarterly: AMFI AAUM and estimated flows per category and AMC
 
 -- Tax: OVERSEAS_FOF (long term after 24 months) and LISTED_NON_EQUITY (gold, silver and
 -- overseas ETFs: long term after 12 months). Both at 12.5 % long term, slab rate otherwise.
@@ -12,3 +14,39 @@ UPDATE funds SET tax_treatment = 'OVERSEAS_FOF'
 WHERE tax_treatment IS NULL AND sebi_category = 'FoF Overseas';
 UPDATE funds SET tax_treatment = 'LISTED_NON_EQUITY'
 WHERE tax_treatment IS NULL AND sebi_category IN ('Gold ETF', 'Silver ETF', 'Overseas ETF');
+
+-- Category returns table: one common end date for every fund, refreshed nightly.
+CREATE TABLE IF NOT EXISTS fund_period_ranks (
+    scheme_code INTEGER NOT NULL REFERENCES funds(scheme_code) ON DELETE CASCADE,
+    period VARCHAR(4) NOT NULL,                  -- 1M / 3M / 6M / 1Y / 2Y / 3Y / 5Y / 7Y / 10Y
+    sebi_category VARCHAR(100) NOT NULL,
+    plan_type VARCHAR(20) NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    start_nav NUMERIC(12, 4) NOT NULL,
+    end_nav NUMERIC(12, 4) NOT NULL,
+    return_pct NUMERIC(10, 4) NOT NULL,          -- plain up to 1Y, CAGR beyond
+    rank INTEGER NOT NULL,                       -- 1 = best
+    peer_count INTEGER NOT NULL,
+    quartile SMALLINT NOT NULL CHECK (quartile BETWEEN 1 AND 4),
+    previous_rank INTEGER,                       -- same period ending at the last month end
+    previous_quartile SMALLINT,
+    calculated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (scheme_code, period)
+);
+
+CREATE INDEX IF NOT EXISTS idx_fund_period_ranks_category
+    ON fund_period_ranks(sebi_category, plan_type, period);
+
+-- Industry AUM: plan-level AAUM and flow estimates summed per quarter, category and AMC.
+CREATE TABLE IF NOT EXISTS industry_aum_quarterly (
+    period_end DATE NOT NULL,
+    sebi_category VARCHAR(100) NOT NULL,         -- 'Unclassified' when the scheme has none
+    amc_name VARCHAR(150) NOT NULL,
+    aaum_cr NUMERIC(18, 2) NOT NULL,
+    net_flow_est_cr NUMERIC(18, 2),              -- sum over plans with a flow estimate
+    market_change_cr NUMERIC(18, 2),
+    flow_covered_aaum_cr NUMERIC(18, 2) NOT NULL DEFAULT 0,  -- AAUM of those plans
+    calculated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (period_end, sebi_category, amc_name)
+);

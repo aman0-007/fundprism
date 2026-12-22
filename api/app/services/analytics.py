@@ -5,7 +5,7 @@ from typing import Any
 
 # Indian market stress windows. Direct plans start in Jan 2013, so the 2008 window is
 # available only for Regular plans / benchmarks with pre-2013 history.
-_STRESS_WINDOWS: tuple[tuple[str, date, date], ...] = (
+STRESS_WINDOWS: tuple[tuple[str, date, date], ...] = (
     ("2008 Global Financial Crisis", date(2008, 1, 8), date(2009, 3, 9)),
     ("2018 IL&FS / Midcap Selloff", date(2018, 1, 29), date(2018, 10, 26)),
     ("COVID-19 Crash (2020)", date(2020, 1, 14), date(2020, 3, 23)),
@@ -178,7 +178,7 @@ def _stress_scenarios(
     dates = [dt for dt, _ in points]
     results: list[dict[str, Any]] = []
 
-    for label, start_dt, end_dt in _STRESS_WINDOWS:
+    for label, start_dt, end_dt in STRESS_WINDOWS:
         s_idx = _nav_on_or_before(dates, points, start_dt)
         e_idx = _nav_on_or_before(dates, points, end_dt)
         if s_idx is None or e_idx is None or e_idx <= s_idx or points[s_idx][1] <= 0:

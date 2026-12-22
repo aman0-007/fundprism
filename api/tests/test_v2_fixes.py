@@ -223,3 +223,51 @@ def test_n1_n6_new_names_in_responses() -> None:
         assert cmp_bad.status_code == 422
         assert client.get(f"/api/v1/funds/{FUND}/benchmark-comparison",
                           params={"period": "7Y"}).status_code == 200
+
+
+# --- Section 5: new APIs -------------------------------------------------------------------
+
+def test_a3_industry_shares_and_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import categories
+
+    q = date(2026, 9, 30)
+    monkeypatch.setattr(categories.industry_repo, "get_industry_rows", lambda *_a: [
+        {"period_end": q, "sebi_category": "Mid Cap Fund", "amc_name": "A", "aaum_cr": 300.0,
+         "net_flow_est_cr": 10.0, "market_change_cr": 5.0, "flow_covered_aaum_cr": 150.0},
+        {"period_end": q, "sebi_category": "Mid Cap Fund", "amc_name": "B", "aaum_cr": 100.0,
+         "net_flow_est_cr": None, "market_change_cr": None, "flow_covered_aaum_cr": 0.0},
+        {"period_end": q, "sebi_category": "Unclassified", "amc_name": "A", "aaum_cr": 100.0,
+         "net_flow_est_cr": -2.0, "market_change_cr": 1.0, "flow_covered_aaum_cr": 100.0},
+    ])
+    by_cat = categories.build_industry_aum("category", None, None, 40)
+    mid = by_cat["groups"][0]
+    assert mid["name"] == "Mid Cap Fund"
+    assert mid["points"][0] == {"period_end": q, "aaum_cr": 400.0, "share_pct": 80.0,
+                                "net_flow_est_cr": 10.0, "market_change_cr": 5.0,
+                                "flow_coverage_pct": 37.5}
+    by_amc = {g["name"]: g for g in categories.build_industry_aum("amc", None, None, 40)["groups"]}
+    assert by_amc["A"]["points"][0]["share_pct"] == 80.0
+    assert by_amc["B"]["points"][0]["net_flow_est_cr"] is None
+
+
+def test_a1_a2_a3_endpoints() -> None:
+    with TestClient(app) as client:
+        returns = client.get("/api/v1/categories/Mid Cap Fund/returns").json()
+        assert returns["periods"] and returns["funds"]
+        assert {p["end_date"] for p in returns["periods"]} == {returns["as_of_date"]}
+        cell = returns["funds"][0]["cells"][0]
+        assert {"return_pct", "rank", "peer_count", "quartile", "start_nav", "end_nav",
+                "previous_rank", "previous_quartile"} <= set(cell)
+        stress = client.get("/api/v1/categories/Mid Cap Fund/stress").json()
+        names = [s["name"] for s in stress["scenarios"]]
+        analytics = client.get(f"/api/v1/funds/{FUND}/analytics").json()
+        assert names == [s["name"] for s in analytics["stress_scenarios"]]
+        assert any(s["funds"] for s in stress["scenarios"])
+        industry = client.get("/api/v1/industry/aum-history",
+                              params={"group_by": "amc", "quarters": 4})
+        assert industry.status_code == 200
+        if industry.json()["groups"]:  # filled after the first AMFI load
+            latest = industry.json()["as_of_date"]
+            shares = [p["share_pct"] for g in industry.json()["groups"] for p in g["points"]
+                      if p["period_end"] == latest]
+            assert sum(shares) == pytest.approx(100.0, abs=0.01)

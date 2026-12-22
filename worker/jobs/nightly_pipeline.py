@@ -10,7 +10,8 @@ Nightly pipeline:
 5. Gap repair from MFapi for backfilled schemes missing recent NAVs
 6. Proxy benchmark refresh + benchmark chart series; derived risk-free rate (liquid fund)
 7. Per-fund metrics, chart series, rolling risk series, monthly metric snapshots
-8. API cache invalidation
+8. Category period ranks (1M ... 10Y returns, ranks and quartiles)
+9. API cache invalidation
 """
 
 from datetime import date
@@ -59,6 +60,7 @@ from repositories.nav_repo import (
 )
 from services.amfi_disclosures import sync_amfi_disclosures
 from services.benchmark_mapping import apply_benchmark_mappings
+from services.category_tables import refresh_period_ranks
 from services.derived_reference import derive_risk_free_rates, ensure_index_proxies
 from services.reference_import import sync_reference_data
 from validators import confirm_pending_anomalies, validate_nav_batch
@@ -229,6 +231,7 @@ def run_nightly_pipeline() -> None:
                 errors += 1
         run.record("funds_processed", processed)
         run.record("fund_errors", errors)
+        run.record("period_rank_rows", refresh_period_ranks())
 
     # Clear API cache after all metrics and charts are updated
     clear_api_cache()

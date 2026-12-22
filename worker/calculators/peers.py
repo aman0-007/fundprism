@@ -56,6 +56,27 @@ def calendar_returns(month_end_nav: pd.DataFrame) -> pd.DataFrame:
     return (december / december.shift(1) - 1.0) * 100.0
 
 
+def assign_ranks(long: pd.DataFrame, keys: list[str], min_peers: int) -> pd.DataFrame:
+    """
+    Ranks ``return_pct`` within each group of ``keys`` (1 = best, ties share the best rank)
+    and adds ``peer_count``, ``quartile`` (1 = top: ceil(4 x rank / peers), at most 4) and
+    ``percentile`` (100 = best). Groups with fewer than ``min_peers`` funds are dropped.
+    """
+    if long.empty:
+        return long
+    long = long.copy()
+    long["peer_count"] = long.groupby(keys)["return_pct"].transform("count")
+    long = long[long["peer_count"] >= min_peers].copy()
+    if long.empty:
+        return long
+    long["rank"] = long.groupby(keys)["return_pct"].rank(ascending=False, method="min")
+    long["rank"] = long["rank"].astype(int)
+    n = long["peer_count"]
+    long["quartile"] = np.minimum(4, np.ceil(4 * long["rank"] / n)).astype(int)
+    long["percentile"] = np.where(n > 1, 100.0 * (n - long["rank"]) / (n - 1), 100.0).round(2)
+    return long
+
+
 def _rank_frame(
     returns: pd.DataFrame,
     meta: pd.DataFrame,
@@ -70,17 +91,9 @@ def _rank_frame(
 
     long = long.join(meta, on="scheme_code", how="inner")
     keys = ["sebi_category", "plan_type", "period_end"]
-    grouped = long.groupby(keys)["return_pct"]
-    long["peer_count"] = grouped.transform("count")
-    long = long[long["peer_count"] >= min_peers].copy()
+    long = assign_ranks(long, keys, min_peers)
     if long.empty:
         return [], []
-
-    grouped = long.groupby(keys)["return_pct"]
-    long["rank"] = grouped.rank(ascending=False, method="min").astype(int)
-    n = long["peer_count"]
-    long["quartile"] = np.minimum(4, np.ceil(4 * long["rank"] / n)).astype(int)
-    long["percentile"] = np.where(n > 1, 100.0 * (n - long["rank"]) / (n - 1), 100.0).round(2)
 
     ranks = [
         PeerRankRow(

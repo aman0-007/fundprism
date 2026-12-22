@@ -13,6 +13,7 @@ from app.routes import (
     fund_portfolio,
     funds,
     health,
+    industry,
     meta,
     screener,
     tools,
@@ -53,7 +54,9 @@ OPENAPI_TAGS = [
      "description": "Composition, style, debt profile, attribution and factor exposure."},
     {"name": "Fund Facts",
      "description": "AUM and flow history, expense ratios, managers, tax, profile and AMC."},
-    {"name": "Categories", "description": "Normalized SEBI categories and their statistics."},
+    {"name": "Categories",
+     "description": "Normalized SEBI categories: statistics, returns table, stress tests."},
+    {"name": "Industry", "description": "Industry-wide AUM and flows by category or AMC."},
     {"name": "Benchmarks", "description": "Benchmark series, charts and constituents."},
     {"name": "Screener & Search", "description": "Fund discovery."},
     {"name": "Investor Tools", "description": "Overlap, backtests and correlation."},
@@ -78,6 +81,6 @@ app.add_middleware(
 
 for module in (
     health, benchmarks, funds, fund_performance, fund_portfolio, fund_facts,
-    categories, screener, tools, meta,
+    categories, industry, screener, tools, meta,
 ):
     app.include_router(module.router)
