@@ -2,6 +2,8 @@ from typing import Any
 
 import pandas as pd
 
+from calculators.sampling import weekly_last
+
 
 def compute_rolling_returns(nav: pd.Series, window_years: int = 3) -> dict[str, Any]:
     """
@@ -48,7 +50,7 @@ def compute_rolling_returns(nav: pd.Series, window_years: int = 3) -> dict[str, 
         return empty
 
     # Weekly downsample for lightweight JSONB chart payloads
-    weekly_rolling = rolling_series.resample("W-FRI").last().dropna()
+    weekly_rolling = weekly_last(rolling_series)
     series = [
         {"date": dt.strftime("%Y-%m-%d"), "rolling_cagr": round(float(val), 2)}
         for dt, val in weekly_rolling.items()

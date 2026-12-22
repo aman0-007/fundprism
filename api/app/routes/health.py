@@ -6,7 +6,7 @@ from app.core.db import get_connection
 router = APIRouter(tags=["Health"])
 
 
-@router.get("/health")
+@router.get("/health", summary="Database and Redis connectivity")
 def health_check() -> dict[str, str]:
     try:
         with get_connection() as conn, conn.cursor() as cur:

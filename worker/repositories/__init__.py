@@ -23,5 +23,5 @@ __all__ = [
     "upsert_fund_metrics",
     "upsert_chart_series",
     "update_fund_aum_and_ter",
-    "upsert_fund_holdings"
+    "upsert_fund_holdings",
 ]

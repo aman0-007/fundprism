@@ -5,7 +5,18 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.db import close_pool, init_pool
-from app.routes import benchmarks, funds, health, screener, tools
+from app.routes import (
+    benchmarks,
+    categories,
+    fund_facts,
+    fund_performance,
+    fund_portfolio,
+    funds,
+    health,
+    meta,
+    screener,
+    tools,
+)
 
 
 @asynccontextmanager
@@ -15,10 +26,45 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     close_pool()
 
 
+DESCRIPTION = """
+Read-only Indian mutual fund analytics API.
+
+**Units.** `*_pct` fields are percentages (12.5 = 12.5 %), `*_cr` fields are INR crore,
+`*_yrs` fields are years. Dates are ISO-8601.
+
+**Freshness.** Every data response carries `as_of_date` (date of the latest data point).
+`GET /api/v1/data-status` lists the freshness of every dataset and worker job.
+
+**Caching.** Responses are cached in Redis for up to 12 hours and invalidated after each
+worker run, so cached data is never older than the database.
+
+**Sources.** NAVs: AMFI (daily) and MFapi.in (history). Scheme AUM: AMFI quarterly
+average AUM. Expense ratios: AMFI monthly TER disclosure. Holdings: monthly portfolio
+disclosures. Benchmarks, factsheet facts, managers, security and factor data: worker
+reference imports or values derived in the worker (see `docs/data-readiness.md`).
+"""
+
+OPENAPI_TAGS = [
+    {"name": "Health", "description": "Liveness and dependency checks."},
+    {"name": "Funds", "description": "Fund detail, NAV, charts, risk analytics and holdings."},
+    {"name": "Fund Performance",
+     "description": "Benchmark comparison, rolling risk, peers and category ranks."},
+    {"name": "Fund Portfolio",
+     "description": "Composition, style, debt profile, attribution and factor exposure."},
+    {"name": "Fund Facts",
+     "description": "AUM and flow history, expense ratios, managers, tax, profile and AMC."},
+    {"name": "Categories", "description": "Normalized SEBI categories and their statistics."},
+    {"name": "Benchmarks", "description": "Benchmark series, charts and constituents."},
+    {"name": "Screener & Search", "description": "Fund discovery."},
+    {"name": "Investor Tools", "description": "Overlap, backtests and correlation."},
+    {"name": "Data Status", "description": "Dataset freshness and worker job runs."},
+]
+
 app = FastAPI(
     title="FundPrism API",
-    description="Read-only Indian Mutual Fund Analytics API",
-    version="1.0.0",
+    description=DESCRIPTION,
+    version="1.2.0",
+    openapi_tags=OPENAPI_TAGS,
     lifespan=lifespan,
 )
 
@@ -30,8 +76,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(health.router)
-app.include_router(benchmarks.router)
-app.include_router(funds.router)
-app.include_router(screener.router)
-app.include_router(tools.router)
+for module in (
+    health, benchmarks, funds, fund_performance, fund_portfolio, fund_facts,
+    categories, screener, tools, meta,
+):
+    app.include_router(module.router)

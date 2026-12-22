@@ -1,6 +1,6 @@
 import hashlib
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -8,6 +8,7 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 
 from core.config import get_settings
 from core.logging import get_logger
+from domain.taxonomy import classify_category, derive_tax_treatment
 from validators.nav_validator import NavRecord
 
 logger = get_logger(__name__)
@@ -30,6 +31,13 @@ def _derive_parent_fund_id(amc_name: str, scheme_name: str) -> str:
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:16]
 
 
+# Options that pay out or reinvest distributions (IDCW, formerly "dividend"); their NAVs drop
+# on every payout, so they must never be treated as Growth.
+_DISTRIBUTION_OPTION = re.compile(
+    r"idcw|dividend|income distribution|\bpay\s?-?out\b|\bre-?invest(ment)?\b"
+)
+
+
 def _classify_scheme(
     scheme_name: str,
     category: str,
@@ -41,7 +49,12 @@ def _classify_scheme(
     opt_src = f"{option_col} {scheme_name}".lower()
 
     plan_type = "DIRECT" if "direct" in plan_src else "REGULAR"
-    option_type = "IDCW" if ("idcw" in opt_src or "dividend" in opt_src) else "GROWTH"
+    if _DISTRIBUTION_OPTION.search(opt_src):
+        option_type = "IDCW"
+    elif re.search(r"\bbonus\b", opt_src):
+        option_type = "BONUS"  # NAV drops on every bonus issue: excluded from return analytics
+    else:
+        option_type = "GROWTH"
     is_passive = any(
         kw in scheme_name.lower() or kw in category.lower()
         for kw in ("index fund", "etf", "nifty", "sensex", "bharat bond")
@@ -65,6 +78,9 @@ def fetch_amfi_daily_navs() -> tuple[list[dict[str, Any]], list[NavRecord]]:
 
     funds: list[dict[str, Any]] = []
     nav_records: list[NavRecord] = []
+    settings = get_settings()
+    run_date = date.today()
+    stale_cutoff = run_date - timedelta(days=settings.stale_scheme_days)
 
     current_category = "Uncategorized"
     current_amc = "Unknown AMC"
@@ -110,6 +126,7 @@ def fetch_amfi_daily_navs() -> tuple[list[dict[str, Any]], list[NavRecord]]:
             scheme_name, current_category, plan_col, option_col
         )
         parent_fund_id = _derive_parent_fund_id(current_amc, scheme_name)
+        category_info = classify_category(current_category)
 
         # Keep full display name clean if AMFI moved Plan/Option out of Scheme Name
         full_name = (
@@ -130,7 +147,14 @@ def fetch_amfi_daily_navs() -> tuple[list[dict[str, Any]], list[NavRecord]]:
                 "plan_type": plan_type,
                 "option_type": option_type,
                 "is_passive": is_passive,
-                "is_active": not current_category.startswith("Close Ended"),
+                "sebi_category": category_info.sebi_category,
+                "category_group": category_info.category_group,
+                "tax_treatment": derive_tax_treatment(category_info),
+                "amfi_last_seen": run_date,
+                # Close-ended schemes and schemes whose latest published NAV is stale are inactive
+                "is_active": (
+                    not current_category.startswith("Close Ended") and nav_date >= stale_cutoff
+                ),
             }
         )
         nav_records.append(NavRecord(scheme_code=scheme_code, nav_date=nav_date, nav=nav_val))

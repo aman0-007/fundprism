@@ -2,30 +2,34 @@ from typing import Any
 
 from core.db import get_connection
 
+_HOLDING_COLUMNS = (
+    "scheme_code", "as_of_date", "stock_isin", "stock_name", "asset_class", "sector",
+    "market_cap", "weight_pct", "industry", "issuer", "credit_rating", "maturity_date",
+    "ytm_pct", "market_value_cr", "quantity",
+)
+_OPTIONAL_DEFAULTS = dict.fromkeys(_HOLDING_COLUMNS[8:])
+
 
 def upsert_fund_holdings(rows: list[dict[str, Any]]) -> int:
     if not rows:
         return 0
 
-    sql = """
-        INSERT INTO fund_holdings (
-            scheme_code, as_of_date, stock_isin, stock_name,
-            asset_class, sector, market_cap, weight_pct
-        )
-        VALUES (
-            %(scheme_code)s, %(as_of_date)s, %(stock_isin)s, %(stock_name)s,
-            %(asset_class)s, %(sector)s, %(market_cap)s, %(weight_pct)s
-        )
+    columns = ", ".join(_HOLDING_COLUMNS)
+    values = ", ".join(f"%({c})s" for c in _HOLDING_COLUMNS)
+    updates = ",\n            ".join(
+        f"{c} = EXCLUDED.{c}" for c in _HOLDING_COLUMNS if c not in
+        ("scheme_code", "as_of_date", "stock_isin")
+    )
+    sql = f"""
+        INSERT INTO fund_holdings ({columns})
+        VALUES ({values})
         ON CONFLICT (scheme_code, as_of_date, stock_isin)
         DO UPDATE SET
-            stock_name = EXCLUDED.stock_name,
-            asset_class = EXCLUDED.asset_class,
-            sector = EXCLUDED.sector,
-            market_cap = EXCLUDED.market_cap,
-            weight_pct = EXCLUDED.weight_pct;
+            {updates};
     """
+    payload = [{**_OPTIONAL_DEFAULTS, **r} for r in rows]
     with get_connection() as conn, conn.cursor() as cur:
-        cur.executemany(sql, rows)
+        cur.executemany(sql, payload)
     return len(rows)
 
 

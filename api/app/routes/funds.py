@@ -1,7 +1,23 @@
-from fastapi import APIRouter, HTTPException, Query
+from datetime import date
+from typing import Any
 
-from app.core.cache import cache_get, cache_set
-from app.repositories import fund_repo
+from fastapi import APIRouter, Query
+
+from app.core.cache import cache_key
+from app.repositories import benchmark_repo, fund_repo, performance_repo
+from app.repositories.common import effective_period
+from app.routes.common import (
+    NOT_FOUND,
+    EndDate,
+    LongPeriod,
+    Period,
+    SchemeCode,
+    StartDate,
+    cached_list,
+    cached_model,
+    check_range,
+    not_found,
+)
 from app.schemas.fund import (
     FundAnalyticsResponse,
     FundChartsResponse,
@@ -10,107 +26,138 @@ from app.schemas.fund import (
     HoldingItem,
 )
 from app.services.analytics import compute_fund_analytics
+from app.services.series import as_points
 
 router = APIRouter(prefix="/api/v1/funds", tags=["Funds"])
 
-
-@router.get("/{scheme_code}", response_model=FundDetail)
-def get_fund(scheme_code: int) -> FundDetail:
-    cache_key = f"fundprism:fund:{scheme_code}"
-    cached = cache_get(cache_key)
-    if cached is not None:
-        return FundDetail(**cached)
-
-    data = fund_repo.get_fund_detail(scheme_code)
-    if not data:
-        raise HTTPException(status_code=404, detail=f"Scheme {scheme_code} not found")
-    cache_set(cache_key, data)
-    return FundDetail(**data)
+_CHART_KEYS = (
+    "drawdown", "rolling_1y", "rolling_3y", "rolling_5y", "monthly_heatmap", "calendar_returns",
+)
 
 
-@router.get("/{scheme_code}/charts", response_model=FundChartsResponse)
-def get_fund_charts(scheme_code: int) -> FundChartsResponse:
-    cache_key = f"fundprism:charts:{scheme_code}"
-    cached = cache_get(cache_key)
-    if cached is not None:
-        return FundChartsResponse(**cached)
+@router.get(
+    "/{scheme_code}",
+    response_model=FundDetail,
+    summary="Fund detail with latest NAV, metrics and benchmark",
+    responses=NOT_FOUND,
+)
+def get_fund(scheme_code: SchemeCode) -> FundDetail:
+    def load() -> FundDetail:
+        data = fund_repo.get_fund_detail(scheme_code)
+        if not data:
+            raise not_found(f"Scheme {scheme_code} not found")
+        return FundDetail(**data)
 
-    data = fund_repo.get_fund_charts(scheme_code)
-    if data is None:
-        raise HTTPException(status_code=404, detail=f"Scheme {scheme_code} not found")
+    return cached_model(cache_key("fund", scheme_code), FundDetail, load)
 
-    has_data = any(
-        data.get(k)
-        for k in (
-            "drawdown",
-            "rolling_1y",
-            "rolling_3y",
-            "rolling_5y",
-            "monthly_heatmap",
-            "calendar_returns",
-        )
+
+@router.get(
+    "/{scheme_code}/charts",
+    response_model=FundChartsResponse,
+    summary="Pre-computed chart series (drawdown, rolling returns, heatmap, calendar)",
+    responses=NOT_FOUND,
+)
+def get_fund_charts(scheme_code: SchemeCode) -> FundChartsResponse:
+    def load() -> FundChartsResponse:
+        data = fund_repo.get_fund_charts(scheme_code)
+        if data is None:
+            raise not_found(f"Scheme {scheme_code} not found")
+        return FundChartsResponse(**data)
+
+    return cached_model(
+        cache_key("charts", scheme_code),
+        FundChartsResponse,
+        load,
+        should_cache=lambda r: any(getattr(r, k) for k in _CHART_KEYS),
     )
-    if has_data:
-        cache_set(cache_key, data)
-    return FundChartsResponse(**data)
 
 
-@router.get("/{scheme_code}/nav", response_model=FundNavResponse)
+@router.get(
+    "/{scheme_code}/nav",
+    response_model=FundNavResponse,
+    summary="NAV history for a period or an explicit date range",
+    description="Preset periods are measured back from the latest available NAV.",
+    responses=NOT_FOUND,
+)
 def get_fund_nav(
-    scheme_code: int,
-    period: str = Query("5Y", pattern="^(1M|6M|1Y|3Y|5Y|MAX)$"),
+    scheme_code: SchemeCode,
+    period: Period = "5Y",
+    start_date: StartDate = None,
+    end_date: EndDate = None,
 ) -> FundNavResponse:
-    cache_key = f"fundprism:nav:{scheme_code}:{period}"
-    cached = cache_get(cache_key)
-    if cached is not None:
-        return FundNavResponse(**cached)
+    check_range(start_date, end_date)
 
-    points = fund_repo.get_nav_history(scheme_code, period=period)
-    if not points:
-        raise HTTPException(status_code=404, detail=f"No NAV history for scheme {scheme_code}")
-    resp = FundNavResponse(
-        scheme_code=scheme_code,
-        period=period,
-        as_of_date=points[-1]["nav_date"],
-        points=points,
+    def load() -> FundNavResponse:
+        points = fund_repo.get_nav_history(scheme_code, period, start_date, end_date)
+        if not points:
+            raise not_found(f"No NAV history for scheme {scheme_code}")
+        return FundNavResponse(
+            scheme_code=scheme_code,
+            period=effective_period(period, start_date, end_date),
+            as_of_date=points[-1]["nav_date"],
+            points=points,
+        )
+
+    return cached_model(
+        cache_key("nav", scheme_code, period, start_date, end_date), FundNavResponse, load
     )
-    cache_set(cache_key, resp.model_dump(mode="json"))
-    return resp
 
 
-@router.get("/{scheme_code}/analytics", response_model=FundAnalyticsResponse)
+@router.get(
+    "/{scheme_code}/analytics",
+    response_model=FundAnalyticsResponse,
+    summary="VaR/CVaR, rolling volatility, drawdown episodes, stress tests, return distribution",
+    description=(
+        "Stress scenarios include the benchmark's return over the same window when the fund "
+        "has a mapped benchmark. The 2008 window needs pre-2013 history (Regular plans)."
+    ),
+    responses=NOT_FOUND,
+)
 def get_fund_analytics(
-    scheme_code: int,
-    period: str = Query("MAX", pattern="^(1Y|3Y|5Y|MAX)$"),
+    scheme_code: SchemeCode, period: LongPeriod = "MAX"
 ) -> FundAnalyticsResponse:
-    cache_key = f"fundprism:analytics:{scheme_code}:{period}"
-    cached = cache_get(cache_key)
-    if cached is not None:
-        return FundAnalyticsResponse(**cached)
+    def load() -> FundAnalyticsResponse:
+        rows = fund_repo.get_nav_history(scheme_code, period=period)
+        if not rows:
+            raise not_found(f"No NAV history for scheme {scheme_code}")
+        benchmark, bench_points = _benchmark_for(scheme_code, rows[0]["nav_date"])
+        computed = compute_fund_analytics(rows, bench_points)
+        return FundAnalyticsResponse(
+            scheme_code=scheme_code, period=period, benchmark=benchmark, **computed
+        )
 
-    rows = fund_repo.get_nav_history(scheme_code, period=period)
-    if not rows:
-        raise HTTPException(status_code=404, detail=f"No NAV history for scheme {scheme_code}")
-
-    computed = compute_fund_analytics(rows)
-    resp = FundAnalyticsResponse(
-        scheme_code=scheme_code,
-        period=period,
-        **computed,
+    return cached_model(
+        cache_key("analytics", scheme_code, period),
+        FundAnalyticsResponse,
+        load,
+        should_cache=lambda r: bool(r.var_metrics),  # at least two NAV points
     )
-    if len(rows) >= 2:
-        cache_set(cache_key, resp.model_dump(mode="json"))
-    return resp
 
 
-@router.get("/{scheme_code}/holdings", response_model=list[HoldingItem])
-def get_fund_holdings(scheme_code: int) -> list[HoldingItem]:
-    cache_key = f"fundprism:holdings:{scheme_code}"
-    cached = cache_get(cache_key)
-    if cached is not None:
-        return [HoldingItem(**r) for r in cached]
+def _benchmark_for(
+    scheme_code: int, start: date
+) -> tuple[dict[str, Any] | None, list[tuple[date, float]] | None]:
+    """Mapped benchmark meta and its levels from ``start`` onwards (None when unmapped)."""
+    ctx = performance_repo.get_fund_context(scheme_code)
+    if not ctx or not ctx["benchmark_id"]:
+        return None, None
+    benchmark = benchmark_repo.get_benchmark_meta(ctx["benchmark_id"])
+    rows = benchmark_repo.get_benchmark_points(ctx["benchmark_id"], "MAX", start_date=start)
+    return benchmark, as_points(rows, "price_date", "close_value")
 
-    rows = fund_repo.get_latest_holdings(scheme_code)
-    if rows:
-        cache_set(cache_key, rows)
-    return [HoldingItem(**r) for r in rows]
+
+@router.get(
+    "/{scheme_code}/holdings",
+    response_model=list[HoldingItem],
+    summary="Portfolio holdings of the latest (or a given) disclosure",
+    description="Use `/holdings/dates` to list available disclosure dates.",
+)
+def get_fund_holdings(
+    scheme_code: SchemeCode,
+    as_of: date | None = Query(None, description="Snapshot on/before this date"),
+) -> list[HoldingItem]:
+    return cached_list(
+        cache_key("holdings", scheme_code, as_of),
+        HoldingItem,
+        lambda: [HoldingItem(**r) for r in fund_repo.get_latest_holdings(scheme_code, as_of)],
+    )

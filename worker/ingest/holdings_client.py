@@ -6,8 +6,20 @@ import httpx
 
 from core.config import get_settings
 from core.logging import get_logger
+from domain.isin import asset_class_from_isin, sovereign_issuer
+from ingest.reference_data import parse_date
 
 logger = get_logger(__name__)
+
+
+_CASH_KEYWORDS = ("treps", "cash", "net receivable", "net current", "tri-party", "reverse repo")
+_DEBT_KEYWORDS = (
+    "g-sec", "gsec", "goi ", "government of india", "state development loan", " sdl",
+    "treasury bill", "t-bill", "bond", "debenture", "ncd", "commercial paper",
+    "certificate of deposit", "cp ", "cd ", "debt",
+)
+# Multipliers converting the holdings API's AUM figure to INR crore.
+_AUM_UNIT_TO_CRORE = {"crore": 1.0, "lakh": 0.01, "rupee": 1e-7}
 
 
 def _prev_month_end(ref: date | None = None) -> date:
@@ -27,10 +39,13 @@ def _infer_asset_class(item: dict[str, Any], name: str, has_isin: bool) -> str:
     if raw in {"REIT", "INVIT", "GOLD", "COMMODITY"}:
         return "OTHER"
     lower = f"{raw} {name}".lower()
-    if any(k in lower for k in ("treps", "cash", "net receivable", "net current", "tri-party")):
+    if any(k in lower for k in _CASH_KEYWORDS):
         return "CASH"
-    debt_keywords = ("g-sec", "bond", "debenture", "ncd", "t-bill", "cp ", "cd ", "debt")
-    if any(k in lower for k in debt_keywords):
+    if has_isin:
+        from_isin = asset_class_from_isin(item.get("isin") or item.get("stock_isin"))
+        if from_isin:
+            return from_isin
+    if any(k in lower for k in _DEBT_KEYWORDS):
         return "DEBT"
     return "EQUITY" if has_isin else "OTHER"
 
@@ -49,6 +64,37 @@ def _extract_float(source: dict[str, Any], keys: tuple[str, ...]) -> float | Non
             except (TypeError, ValueError):
                 continue
     return None
+
+
+def _extract_str(item: dict[str, Any], keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        val = item.get(key)
+        if isinstance(val, str) and val.strip() and val.strip() != "-":
+            return val.strip()
+    return None
+
+
+def _extract_date(item: dict[str, Any], keys: tuple[str, ...]) -> date | None:
+    raw = _extract_str(item, keys)
+    if raw is None:
+        return None
+    text = raw[:10] if raw[:4].isdigit() else raw  # ISO timestamps -> date part
+    try:
+        return parse_date(text)
+    except ValueError:
+        return None
+
+
+def _aum_in_crore(snapshot: dict[str, Any], payload: dict[str, Any]) -> float | None:
+    unit = get_settings().holdings_aum_unit.strip().lower()
+    factor = _AUM_UNIT_TO_CRORE.get(unit)
+    if factor is None:
+        return None  # unit not confirmed: never store a possibly mis-scaled AUM
+    keys = ("aum_crores", "aum_cr", "aum")
+    raw = _extract_float(snapshot, keys)
+    if raw is None:
+        raw = _extract_float(payload, keys)
+    return round(raw * factor, 2) if raw is not None else None
 
 
 def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
@@ -89,11 +135,13 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
         or payload.get("disclosure_date")
         or payload.get("portfolio_date")
     )
-    as_of = (
-        date.fromisoformat(as_of_raw[:10])
-        if isinstance(as_of_raw, str) and len(as_of_raw) >= 10
-        else _prev_month_end()
-    )
+    as_of_inferred = not (isinstance(as_of_raw, str) and len(as_of_raw) >= 10)
+    as_of = _prev_month_end() if as_of_inferred else date.fromisoformat(as_of_raw[:10])
+    if as_of_inferred:
+        logger.warning(
+            "Scheme %d: source gave no portfolio date; assuming previous month end %s.",
+            scheme_code, as_of,
+        )
 
     parsed_rows: list[tuple[dict[str, Any], str, str, bool, float]] = []
     skipped = 0
@@ -134,9 +182,17 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
             "stock_isin": isin,
             "stock_name": name,
             "asset_class": _infer_asset_class(item, name, has_isin),
-            "sector": item.get("sector") or None,
-            "market_cap": item.get("market_cap") or None,
+            "sector": _extract_str(item, ("sector",)),
+            "market_cap": (_extract_str(item, ("market_cap", "market_cap_class")) or "").upper()
+            or None,
             "weight_pct": round(weight_val * scale, 4),
+            "industry": _extract_str(item, ("industry",)),
+            "issuer": _extract_str(item, ("issuer", "issuer_name")) or sovereign_issuer(isin),
+            "credit_rating": _extract_str(item, ("rating", "credit_rating")),
+            "maturity_date": _extract_date(item, ("maturity_date", "maturity")),
+            "ytm_pct": _extract_float(item, ("ytm", "ytm_pct", "yield")),
+            "market_value_cr": _extract_float(item, ("market_value_cr", "market_value")),
+            "quantity": _extract_float(item, ("quantity", "qty")),
         }
         for item, isin, name, has_isin, weight_val in parsed_rows
     ]
@@ -145,10 +201,12 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
     if ber_pct is None:
         ber_pct = _extract_float(payload, ("expense_ratio", "ter", "ber_pct"))
 
-    # Keep aum_cr unset until snapshot.aum_crores unit (lakhs vs crores) is confirmed
     return {
         "scheme_code": scheme_code,
-        "aum_cr": None,
+        "as_of_date": as_of,
+        "as_of_inferred": as_of_inferred,
+        # AUM is only kept when HOLDINGS_AUM_UNIT confirms the unit of snapshot.aum_crores
+        "aum_cr": _aum_in_crore(snapshot, payload),
         "ber_pct": ber_pct,
         "holdings": normalized_holdings,
     }

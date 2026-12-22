@@ -1,0 +1,55 @@
+from datetime import date
+
+from calculators.portfolio import compute_portfolio_stats
+from core.logging import get_logger
+from repositories.analytics_repo import (
+    load_enriched_holdings,
+    load_market_valuation,
+    load_previous_weights,
+    upsert_portfolio_stats,
+)
+
+logger = get_logger(__name__)
+
+
+class MarketValuationCache:
+    """Memoizes the market P/E-P/B reference per date (one query per disclosure date)."""
+
+    def __init__(self) -> None:
+        self._cache: dict[date, tuple[float | None, float | None]] = {}
+
+    def get(self, as_of: date) -> tuple[float | None, float | None]:
+        if as_of not in self._cache:
+            self._cache[as_of] = load_market_valuation(as_of)
+        return self._cache[as_of]
+
+
+def refresh_portfolio_stats(
+    snapshots: list[tuple[int, date]], market: MarketValuationCache | None = None
+) -> int:
+    """Computes and stores ``fund_portfolio_stats`` for each (scheme_code, as_of_date)."""
+    market = market or MarketValuationCache()
+    written = 0
+    for scheme_code, as_of in snapshots:
+        try:
+            holdings = load_enriched_holdings(scheme_code, as_of)
+            if not holdings:
+                continue
+            market_pe, market_pb = market.get(as_of)
+            stats = compute_portfolio_stats(
+                holdings,
+                as_of,
+                previous_weights=load_previous_weights(scheme_code, as_of),
+                market_pe=market_pe,
+                market_pb=market_pb,
+            )
+            upsert_portfolio_stats(scheme_code, as_of, stats)
+            written += 1
+            if not stats.is_complete:
+                logger.warning(
+                    "Scheme %d @ %s: holdings weights sum to %.2f%% (incomplete disclosure).",
+                    scheme_code, as_of, stats.weight_sum_pct,
+                )
+        except Exception as exc:
+            logger.error("Portfolio stats failed for %d @ %s: %s", scheme_code, as_of, exc)
+    return written

@@ -1,6 +1,6 @@
 from datetime import date
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class OverlapStock(BaseModel):
@@ -47,5 +47,25 @@ class CorrelationResponse(BaseModel):
     scheme_codes: list[int]
     period: str
     source: str = "AMFI / MFapi.in"
-    matrix: list[list[float | None]]
+    matrix: list[list[float | None]] = Field(
+        description="Pearson correlation of daily returns; rows/columns follow `labels`"
+    )
     observations: list[list[int]]
+    benchmark_ids: list[int] = []
+    labels: list[str] = Field(
+        default_factory=list, description="Row/column labels: scheme codes then benchmark codes"
+    )
+    start_date: date | None = None
+    end_date: date | None = None
+    as_of_date: date | None = Field(None, description="Latest date used in the matrix")
+
+
+class OverlapMatrixResponse(BaseModel):
+    scheme_codes: list[int]
+    source: str = "RapidAPI / SEBI monthly disclosures"
+    as_of_dates: list[date | None] = Field(description="Holdings date per scheme (same order)")
+    matrix: list[list[float | None]] = Field(
+        description="Sum of min(weight_a, weight_b) over common equity ISINs, % of NAV. "
+                    "The diagonal is each fund's own equity weight; null = no holdings"
+    )
+    common_counts: list[list[int]]

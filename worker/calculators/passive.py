@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from calculators.risk import _infer_periods_per_year
+from calculators.risk import _infer_periods_per_year, covers_window
 
 
 def compute_passive_metrics(
@@ -26,7 +26,8 @@ def compute_passive_metrics(
     cutoff = aligned.index[-1] - pd.DateOffset(years=1)
     window = aligned.loc[cutoff:]
 
-    if len(window) < 120:
+    # A "1Y" figure needs a full year of overlapping history
+    if len(window) < 120 or not covers_window(aligned.index, cutoff):
         return {"tracking_error_1y": None, "tracking_diff_1y": None}
 
     rets = window.pct_change().dropna()

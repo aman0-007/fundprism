@@ -15,12 +15,18 @@ _ALLOWED_SORT_COLUMNS = {
     "downside_capture_3y": "m.downside_capture_3y",
     "aum_cr": "f.aum_cr",
     "ber_pct": "f.ber_pct",
+    "treynor_3y": "m.treynor_3y",
+    "information_ratio_3y": "m.information_ratio_3y",
+    "tracking_error_3y": "m.tracking_error_3y",
+    "beta_3y": "m.beta_3y",
+    "r_squared_3y": "m.r_squared_3y",
 }
 
 
 def query_screener(
     category: str | None = None,
     amc_name: str | None = None,
+    sebi_category: str | None = None,
     plan_type: str = "DIRECT",
     option_type: str = "GROWTH",
     only_with_metrics: bool = True,
@@ -44,6 +50,9 @@ def query_screener(
     if amc_name:
         conditions.append("f.amc_name ILIKE %s")
         params.append(f"%{amc_name}%")
+    if sebi_category:
+        conditions.append("f.sebi_category = %s")
+        params.append(sebi_category)
     if only_with_metrics:
         conditions.append("m.scheme_code IS NOT NULL")
 
@@ -61,11 +70,12 @@ def query_screener(
         SELECT
             f.scheme_code, f.parent_fund_id, f.scheme_name, f.amc_name,
             f.category, f.plan_type, f.option_type, f.is_passive,
-            f.aum_cr, f.ber_pct,
+            f.aum_cr, f.ber_pct, f.sebi_category,
             m.as_of_date, m.ret_1y, m.ret_3y, m.ret_5y,
             m.std_dev_3y, m.beta_3y, m.alpha_3y, m.sharpe_3y,
             m.sortino_3y, m.r_squared_3y, m.max_drawdown,
-            m.upside_capture_3y, m.downside_capture_3y
+            m.upside_capture_3y, m.downside_capture_3y,
+            m.treynor_3y, m.information_ratio_3y, m.tracking_error_3y
         FROM funds f
         LEFT JOIN fund_metrics_latest m ON f.scheme_code = m.scheme_code
         WHERE {where_clause}
@@ -101,6 +111,12 @@ def search_funds(query: str, limit: int = 15) -> list[dict[str, Any]]:
 
 
 def get_screener_filters() -> dict[str, list[str]]:
+    sebi_sql = """
+        SELECT DISTINCT sebi_category
+        FROM funds
+        WHERE is_active = TRUE AND sebi_category IS NOT NULL
+        ORDER BY sebi_category ASC;
+    """
     cat_sql = """
         SELECT DISTINCT category
         FROM funds
@@ -118,4 +134,6 @@ def get_screener_filters() -> dict[str, list[str]]:
         categories = [r["category"] for r in cur.fetchall()]
         cur.execute(amc_sql)
         amcs = [r["amc_name"] for r in cur.fetchall()]
-    return {"categories": categories, "amcs": amcs}
+        cur.execute(sebi_sql)
+        sebi_categories = [r["sebi_category"] for r in cur.fetchall()]
+    return {"categories": categories, "amcs": amcs, "sebi_categories": sebi_categories}

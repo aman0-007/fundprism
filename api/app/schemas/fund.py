@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.benchmark import BenchmarkSummary
 
@@ -37,6 +37,17 @@ class FundMetrics(BaseModel):
     max_rolling_3y: float | None = None
     upside_capture_3y: float | None = None
     downside_capture_3y: float | None = None
+    treynor_3y: float | None = Field(
+        None, description="(Annualized return - risk-free) / beta, in % points"
+    )
+    information_ratio_3y: float | None = Field(
+        None, description="Annualized active return / tracking error vs benchmark"
+    )
+    tracking_error_3y: float | None = Field(None, description="Annualized, % (3Y window)")
+    history_start_date: date | None = Field(None, description="First stored NAV date")
+    risk_free_rate_pct: float | None = Field(
+        None, description="Average annual risk-free rate (%) used for Sharpe/Sortino/alpha"
+    )
 
 
 class FundDetail(BaseModel):
@@ -48,11 +59,30 @@ class FundDetail(BaseModel):
     plan_type: str
     option_type: str
     is_passive: bool
-    aum_cr: float | None = None
-    ber_pct: float | None = None
-    total_cost_pct: float | None = None
+    aum_cr: float | None = Field(
+        None, description="Latest AUM of this plan, INR crore (see `aum_source`)"
+    )
+    aum_as_of_date: date | None = Field(None, description="Date the AUM figure refers to")
+    aum_source: str | None = Field(
+        None,
+        description="AMFI_AAUM = AMFI quarterly average AUM (as of the quarter end); "
+                    "otherwise a month-end figure from an import",
+    )
+    ber_pct: float | None = Field(None, description="Base expense ratio, % (AMFI)")
+    total_cost_pct: float | None = Field(
+        None, description="Total expense ratio incl. brokerage, levies and GST, % (AMFI)"
+    )
+    ter_as_of_date: date | None = Field(None, description="Date of the latest AMFI TER")
     tax_treatment: str | None = None
     riskometer: str | None = None
+    sebi_category: str | None = Field(None, description="Normalized SEBI category")
+    category_group: str | None = Field(
+        None, description="EQUITY / DEBT / HYBRID / SOLUTION / INDEX / ETF / FOF / OTHER"
+    )
+    benchmark_source: str | None = Field(
+        None, description="How the benchmark was assigned: OFFICIAL / PASSIVE_RULE / CATEGORY_RULE"
+    )
+    is_active: bool | None = None
     latest_nav: float | None = None
     latest_nav_date: date | None = None
     benchmark: BenchmarkSummary | None = None
@@ -77,6 +107,7 @@ class FundNavResponse(BaseModel):
 class FundChartsResponse(BaseModel):
     scheme_code: int
     updated_at: datetime | None = None
+    as_of_date: date | None = Field(None, description="Date of the latest data point")
     source: str = "AMFI / MFapi.in"
     drawdown: list[dict[str, Any]] = []
     rolling_1y: list[dict[str, Any]] = []
@@ -93,7 +124,12 @@ class HoldingItem(BaseModel):
     asset_class: str
     sector: str | None = None
     market_cap: str | None = None
-    weight_pct: float
+    weight_pct: float = Field(description="Percent of net assets (0-100)")
+    industry: str | None = None
+    issuer: str | None = None
+    credit_rating: str | None = None
+    maturity_date: date | None = None
+    ytm_pct: float | None = None
 
 
 class VarMetrics(BaseModel):
@@ -126,6 +162,29 @@ class StressScenario(BaseModel):
     return_pct: float | None = None
     max_drawdown_pct: float | None = None
     recovery_date: date | None = None
+    benchmark_return_pct: float | None = Field(
+        None, description="Benchmark return over the same window (when mapped)"
+    )
+    excess_return_pct: float | None = None
+
+
+class HistogramBin(BaseModel):
+    lower_pct: float
+    upper_pct: float
+    count: int
+
+
+class ReturnDistribution(BaseModel):
+    frequency: str = Field(description="MONTHLY")
+    observations: int
+    mean_pct: float | None = None
+    std_dev_pct: float | None = None
+    skewness: float | None = None
+    excess_kurtosis: float | None = None
+    positive_pct: float | None = Field(None, description="Share of positive periods, %")
+    best_pct: float | None = None
+    worst_pct: float | None = None
+    bins: list[HistogramBin] = []
 
 
 class FundAnalyticsResponse(BaseModel):
@@ -138,3 +197,5 @@ class FundAnalyticsResponse(BaseModel):
     rolling_volatility_1y: list[dict[str, Any]] = []
     drawdown_episodes: list[DrawdownEpisode] = []
     stress_scenarios: list[StressScenario] = []
+    return_distribution: ReturnDistribution | None = None
+    benchmark: BenchmarkSummary | None = None

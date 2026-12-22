@@ -1,5 +1,6 @@
 # Data & Quant Math
 pandas==2.2.3
+openpyxl==3.1.5  # AMFI TER disclosures are published as .xlsx
 numpy==2.2.3
 scipy==1.15.2
 

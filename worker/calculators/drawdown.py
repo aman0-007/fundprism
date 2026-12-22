@@ -2,6 +2,8 @@ from typing import Any
 
 import pandas as pd
 
+from calculators.sampling import weekly_last
+
 
 def compute_drawdown(nav: pd.Series) -> dict[str, Any]:
     """
@@ -16,8 +18,8 @@ def compute_drawdown(nav: pd.Series) -> dict[str, Any]:
 
     max_dd = round(float(dd.min()), 4)
 
-    # Downsample to weekly (Friday) for lightweight JSONB chart payloads
-    weekly_dd = dd.resample("W-FRI").last().dropna()
+    # Downsample to weekly (last trading day of each week) for lightweight JSONB payloads
+    weekly_dd = weekly_last(dd)
     series = [
         {"date": dt.strftime("%Y-%m-%d"), "drawdown_pct": round(float(val), 2)}
         for dt, val in weekly_dd.items()

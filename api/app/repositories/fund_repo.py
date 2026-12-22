@@ -1,8 +1,9 @@
-from datetime import date, timedelta
+from datetime import date
 from typing import Any
 
 from app.core.db import get_connection
 from app.repositories.benchmark_repo import format_benchmark_meta
+from app.repositories.common import latest_nav_date, window_start
 
 
 def get_fund_detail(scheme_code: int) -> dict[str, Any] | None:
@@ -10,7 +11,9 @@ def get_fund_detail(scheme_code: int) -> dict[str, Any] | None:
         SELECT
             f.scheme_code, f.parent_fund_id, f.scheme_name, f.amc_name,
             f.category, f.plan_type, f.option_type, f.is_passive,
-            f.aum_cr, f.ber_pct, f.total_cost_pct, f.tax_treatment, f.riskometer,
+            f.aum_cr, f.aum_as_of_date, f.aum_source, f.ber_pct, f.total_cost_pct,
+            f.ter_as_of_date, f.tax_treatment, f.riskometer,
+            f.sebi_category, f.category_group, f.benchmark_source, f.is_active,
             n.nav AS latest_nav, n.nav_date AS latest_nav_date,
             b.benchmark_id AS b_id, b.name AS b_name,
             b.code AS b_code, b.is_tri AS b_is_tri
@@ -32,7 +35,9 @@ def get_fund_detail(scheme_code: int) -> dict[str, Any] | None:
             std_dev_3y, beta_3y, alpha_3y, sharpe_3y, sortino_3y, r_squared_3y,
             tracking_error_1y, tracking_diff_1y, max_drawdown,
             avg_rolling_3y, min_rolling_3y, max_rolling_3y,
-            upside_capture_3y, downside_capture_3y
+            upside_capture_3y, downside_capture_3y,
+            treynor_3y, information_ratio_3y, tracking_error_3y,
+            history_start_date, risk_free_rate_pct
         FROM fund_metrics_latest
         WHERE scheme_code = %s;
     """
@@ -87,6 +92,7 @@ def get_fund_charts(scheme_code: int) -> dict[str, Any] | None:
     charts: dict[str, Any] = {
         "scheme_code": scheme_code,
         "updated_at": None,
+        "as_of_date": None,
         "source": "AMFI / MFapi.in",
         "drawdown": [],
         "rolling_1y": [],
@@ -111,45 +117,66 @@ def get_fund_charts(scheme_code: int) -> dict[str, Any] | None:
                 max_updated_at = updated_at
 
     charts["updated_at"] = max_updated_at
+    charts["as_of_date"] = _last_point_date(charts)
     return charts
 
 
-def get_nav_history(scheme_code: int, period: str = "5Y") -> list[dict[str, Any]]:
-    days_map = {"1M": 31, "6M": 183, "1Y": 366, "3Y": 1096, "5Y": 1827}
-    cutoff = date.today() - timedelta(days=days_map[period]) if period in days_map else None
+def _last_point_date(charts: dict[str, Any]) -> date | None:
+    """Data as-of date of the stored series (date of the latest drawdown/rolling point)."""
+    candidates = [
+        series[-1].get("date")
+        for key in ("drawdown", "rolling_1y")
+        if (series := charts.get(key))
+    ]
+    dates = [date.fromisoformat(d) for d in candidates if d]
+    return max(dates) if dates else None
 
-    if cutoff:
-        sql = """
-            SELECT nav_date, nav
-            FROM nav_history
-            WHERE scheme_code = %s AND nav_date >= %s
-            ORDER BY nav_date ASC;
-        """
-        params: tuple[Any, ...] = (scheme_code, cutoff)
-    else:
-        sql = """
-            SELECT nav_date, nav
-            FROM nav_history
-            WHERE scheme_code = %s
-            ORDER BY nav_date ASC;
-        """
-        params = (scheme_code,)
 
+def get_nav_history(
+    scheme_code: int,
+    period: str = "5Y",
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> list[dict[str, Any]]:
+    """NAV points for a preset period (relative to the latest NAV) or an explicit range."""
+    start = window_start(latest_nav_date(scheme_code, end_date), period, start_date)
+    sql = """
+        SELECT nav_date, nav
+        FROM nav_history
+        WHERE scheme_code = %s
+          AND (%s::date IS NULL OR nav_date >= %s::date)
+          AND (%s::date IS NULL OR nav_date <= %s::date)
+        ORDER BY nav_date ASC;
+    """
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute(sql, params)
+        cur.execute(sql, (scheme_code, start, start, end_date, end_date))
         return list(cur.fetchall())
 
 
-def get_latest_holdings(scheme_code: int) -> list[dict[str, Any]]:
+def get_latest_holdings(scheme_code: int, as_of: date | None = None) -> list[dict[str, Any]]:
+    """Holdings of the latest snapshot (or of the snapshot on/before ``as_of``)."""
     sql = """
-        SELECT as_of_date, stock_isin, stock_name, asset_class, sector, market_cap, weight_pct
+        SELECT as_of_date, stock_isin, stock_name, asset_class, sector, market_cap, weight_pct,
+               industry, issuer, credit_rating, maturity_date, ytm_pct
         FROM fund_holdings
-        WHERE scheme_code = %s
+        WHERE scheme_code = %(code)s
           AND as_of_date = (
-              SELECT MAX(as_of_date) FROM fund_holdings WHERE scheme_code = %s
+              SELECT MAX(as_of_date) FROM fund_holdings
+              WHERE scheme_code = %(code)s
+                AND (%(as_of)s::date IS NULL OR as_of_date <= %(as_of)s::date)
           )
         ORDER BY weight_pct DESC;
     """
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute(sql, (scheme_code, scheme_code))
+        cur.execute(sql, {"code": scheme_code, "as_of": as_of})
         return list(cur.fetchall())
+
+
+def list_holding_dates(scheme_code: int) -> list[date]:
+    sql = """
+        SELECT DISTINCT as_of_date FROM fund_holdings
+        WHERE scheme_code = %s ORDER BY as_of_date DESC;
+    """
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(sql, (scheme_code,))
+        return [r["as_of_date"] for r in cur.fetchall()]

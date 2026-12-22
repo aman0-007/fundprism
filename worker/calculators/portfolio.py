@@ -1,0 +1,243 @@
+"""
+Portfolio statistics computed from one monthly holdings snapshot.
+
+Holdings carry ``weight_pct`` in percent of net assets. Security attributes (sector,
+market-cap class, rating, maturity, issuer, P/E, P/B) come from the disclosure itself or are
+filled from ``security_master`` / ``security_valuations`` by the caller.
+"""
+
+import math
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+from domain.isin import is_sovereign, sovereign_issuer
+
+UNCLASSIFIED = "UNCLASSIFIED"
+_SIZE_SCORE = {"LARGE": 1.0, "MID": 2.0, "SMALL": 3.0}
+_MATURITY_BUCKETS: tuple[tuple[str, float], ...] = (
+    ("<1Y", 1.0),
+    ("1-3Y", 3.0),
+    ("3-5Y", 5.0),
+    ("5-10Y", 10.0),
+    (">10Y", math.inf),
+)
+_COMPLETE_RANGE = (95.0, 105.0)
+_STYLE_TILT = 0.10  # +/-10 % valuation premium vs market separates value/blend/growth
+
+
+@dataclass(frozen=True)
+class Holding:
+    isin: str
+    name: str
+    asset_class: str
+    weight_pct: float
+    sector: str | None = None
+    market_cap: str | None = None
+    credit_rating: str | None = None
+    maturity_date: date | None = None
+    ytm_pct: float | None = None
+    issuer: str | None = None
+    pe: float | None = None
+    pb: float | None = None
+
+
+@dataclass
+class PortfolioStats:
+    n_holdings: int
+    n_equity_holdings: int
+    weight_sum_pct: float
+    equity_pct: float
+    debt_pct: float
+    cash_pct: float
+    other_pct: float
+    top10_pct: float
+    large_cap_pct: float | None
+    mid_cap_pct: float | None
+    small_cap_pct: float | None
+    sector_coverage_pct: float | None
+    ytm_pct: float | None
+    avg_maturity_yrs: float | None
+    portfolio_pe: float | None
+    portfolio_pb: float | None
+    style_size: str | None
+    style_value: str | None
+    turnover_est_pct: float | None
+    is_complete: bool
+    breakdowns: dict[str, Any] = field(default_factory=dict)
+
+
+def rating_bucket(rating: str | None, isin: str | None = None) -> str:
+    """Collapses agency ratings into SOV / AAA / AA / A / BELOW_A / UNRATED."""
+    if is_sovereign(isin):
+        return "SOV"
+    if not rating:
+        return "UNRATED"
+    r = rating.upper().replace("(SO)", "").replace("(CE)", "").strip()
+    r = r.split()[-1] if r else r
+    if r in {"SOV", "SOVEREIGN", "GOI"}:
+        return "SOV"
+    if r.startswith("AAA") or r.startswith("A1+") or r == "A1":
+        return "AAA"
+    if r.startswith("AA"):
+        return "AA"
+    if r.startswith("A"):
+        return "A"
+    if r in {"UNRATED", "NR", "NOT RATED"}:
+        return "UNRATED"
+    return "BELOW_A"
+
+
+def _pct(value: float) -> float:
+    return round(value, 4)
+
+
+def _weights_by(items: list[Holding], key) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for h in items:
+        label = key(h) or UNCLASSIFIED
+        out[label] = out.get(label, 0.0) + h.weight_pct
+    return {k: _pct(v) for k, v in sorted(out.items(), key=lambda kv: -kv[1])}
+
+
+def _harmonic_weighted(items: list[tuple[float, float]]) -> tuple[float | None, float]:
+    """Weighted harmonic mean of positive ratios; returns (value, covered_weight)."""
+    valid = [(w, v) for w, v in items if v is not None and v > 0 and w > 0]
+    covered = sum(w for w, _ in valid)
+    if covered <= 0:
+        return None, 0.0
+    return covered / sum(w / v for w, v in valid), covered
+
+
+def _maturity_years(as_of: date, maturity: date | None) -> float | None:
+    if maturity is None:
+        return None
+    return max((maturity - as_of).days / 365.25, 0.0)
+
+
+def _style_value(
+    pe: float | None, pb: float | None, market_pe: float | None, market_pb: float | None
+) -> str | None:
+    tilts = [
+        math.log(p / m)
+        for p, m in ((pe, market_pe), (pb, market_pb))
+        if p and m and p > 0 and m > 0
+    ]
+    if not tilts:
+        return None
+    score = sum(tilts) / len(tilts)
+    if score < -_STYLE_TILT:
+        return "VALUE"
+    if score > _STYLE_TILT:
+        return "GROWTH"
+    return "BLEND"
+
+
+def _style_size(cap_weights: dict[str, float]) -> str | None:
+    known = {k: v for k, v in cap_weights.items() if k in _SIZE_SCORE and v > 0}
+    total = sum(known.values())
+    if total <= 0:
+        return None
+    score = sum(_SIZE_SCORE[k] * v for k, v in known.items()) / total
+    if score <= 1.5:
+        return "LARGE"
+    if score <= 2.25:
+        return "MID"
+    return "SMALL"
+
+
+def estimate_turnover(current: dict[str, float], previous: dict[str, float] | None) -> float | None:
+    """
+    One-way monthly turnover estimate (%) from weight changes of non-cash holdings:
+    0.5 x sum(|w_t - w_t-1|). Ignores price drift, so it is an approximation.
+    """
+    if not previous:
+        return None
+    keys = set(current) | set(previous)
+    return round(0.5 * sum(abs(current.get(k, 0.0) - previous.get(k, 0.0)) for k in keys), 2)
+
+
+def compute_portfolio_stats(
+    holdings: list[Holding],
+    as_of: date,
+    previous_weights: dict[str, float] | None = None,
+    market_pe: float | None = None,
+    market_pb: float | None = None,
+) -> PortfolioStats:
+    equity = [h for h in holdings if h.asset_class == "EQUITY"]
+    debt = [h for h in holdings if h.asset_class == "DEBT"]
+    non_cash = [h for h in holdings if h.asset_class != "CASH"]
+
+    by_class = {c: sum(h.weight_pct for h in holdings if h.asset_class == c) for c in
+                ("EQUITY", "DEBT", "CASH", "OTHER")}
+    weight_sum = sum(h.weight_pct for h in holdings)
+    top10 = sum(sorted((h.weight_pct for h in non_cash), reverse=True)[:10])
+
+    cap_weights = _weights_by(equity, lambda h: h.market_cap)
+    sector_weights = _weights_by(equity, lambda h: h.sector)
+    equity_total = by_class["EQUITY"]
+    sector_known = equity_total - sector_weights.get(UNCLASSIFIED, 0.0)
+
+    rating_weights = _weights_by(debt, lambda h: rating_bucket(h.credit_rating, h.isin))
+    issuer_weights = _weights_by(debt, lambda h: h.issuer or sovereign_issuer(h.isin))
+
+    maturity_weights: dict[str, float] = {}
+    mat_pairs: list[tuple[float, float]] = []
+    for h in debt:
+        years = _maturity_years(as_of, h.maturity_date)
+        if years is None:
+            label = UNCLASSIFIED
+        else:
+            label = next(name for name, limit in _MATURITY_BUCKETS if years < limit)
+            mat_pairs.append((h.weight_pct, years))
+        maturity_weights[label] = _pct(maturity_weights.get(label, 0.0) + h.weight_pct)
+
+    mat_total = sum(w for w, _ in mat_pairs)
+    avg_maturity = sum(w * y for w, y in mat_pairs) / mat_total if mat_total > 0 else None
+    ytm_pairs = [(h.weight_pct, h.ytm_pct) for h in debt if h.ytm_pct is not None]
+    ytm_total = sum(w for w, _ in ytm_pairs)
+    ytm = sum(w * y for w, y in ytm_pairs) / ytm_total if ytm_total > 0 else None
+
+    pe, pe_cov = _harmonic_weighted([(h.weight_pct, h.pe) for h in equity])
+    pb, pb_cov = _harmonic_weighted([(h.weight_pct, h.pb) for h in equity])
+
+    current_weights = {h.isin: h.weight_pct for h in non_cash}
+    lo, hi = _COMPLETE_RANGE
+    caps_known = any(k in _SIZE_SCORE for k in cap_weights)
+
+    def _cap(label: str) -> float | None:
+        return cap_weights.get(label, 0.0) if caps_known else None
+
+    return PortfolioStats(
+        n_holdings=len(holdings),
+        n_equity_holdings=len(equity),
+        weight_sum_pct=_pct(weight_sum),
+        equity_pct=_pct(by_class["EQUITY"]),
+        debt_pct=_pct(by_class["DEBT"]),
+        cash_pct=_pct(by_class["CASH"]),
+        other_pct=_pct(by_class["OTHER"]),
+        top10_pct=_pct(top10),
+        large_cap_pct=_cap("LARGE"),
+        mid_cap_pct=_cap("MID"),
+        small_cap_pct=_cap("SMALL"),
+        sector_coverage_pct=_pct(100.0 * sector_known / equity_total) if equity_total else None,
+        ytm_pct=round(ytm, 4) if ytm is not None else None,
+        avg_maturity_yrs=round(avg_maturity, 4) if avg_maturity is not None else None,
+        portfolio_pe=round(pe, 4) if pe is not None else None,
+        portfolio_pb=round(pb, 4) if pb is not None else None,
+        style_size=_style_size(cap_weights),
+        style_value=_style_value(pe, pb, market_pe, market_pb),
+        turnover_est_pct=estimate_turnover(current_weights, previous_weights),
+        is_complete=lo <= weight_sum <= hi,
+        breakdowns={
+            "sector": sector_weights,
+            "market_cap": cap_weights,
+            "credit_rating": rating_weights,
+            "maturity": maturity_weights,
+            "issuer": issuer_weights,
+            "valuation_coverage_pct": {
+                "pe": _pct(100.0 * pe_cov / equity_total) if equity_total else None,
+                "pb": _pct(100.0 * pb_cov / equity_total) if equity_total else None,
+            },
+        },
+    )

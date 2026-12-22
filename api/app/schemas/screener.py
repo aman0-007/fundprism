@@ -1,6 +1,6 @@
 from datetime import date
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ScreenerItem(BaseModel):
@@ -27,6 +27,10 @@ class ScreenerItem(BaseModel):
     max_drawdown: float | None = None
     upside_capture_3y: float | None = None
     downside_capture_3y: float | None = None
+    sebi_category: str | None = None
+    treynor_3y: float | None = None
+    information_ratio_3y: float | None = None
+    tracking_error_3y: float | None = None
 
 
 class ScreenerResponse(BaseModel):
@@ -48,5 +52,8 @@ class SearchResultItem(BaseModel):
 
 
 class ScreenerFiltersResponse(BaseModel):
-    categories: list[str]
+    categories: list[str] = Field(description="Raw AMFI category headers")
     amcs: list[str]
+    sebi_categories: list[str] = Field(
+        default_factory=list, description="Normalized SEBI categories (use `sebi_category`)"
+    )

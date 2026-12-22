@@ -3,8 +3,10 @@ from bisect import bisect_right
 from datetime import date, timedelta
 from typing import Any
 
-# Post-2013 Indian market stress windows (Direct plans launched Jan 2013)
+# Indian market stress windows. Direct plans start in Jan 2013, so the 2008 window is
+# available only for Regular plans / benchmarks with pre-2013 history.
 _STRESS_WINDOWS: tuple[tuple[str, date, date], ...] = (
+    ("2008 Global Financial Crisis", date(2008, 1, 8), date(2009, 3, 9)),
     ("2018 IL&FS / Midcap Selloff", date(2018, 1, 29), date(2018, 10, 26)),
     ("COVID-19 Crash (2020)", date(2020, 1, 14), date(2020, 3, 23)),
     ("2022 Rate-Hike Correction", date(2021, 10, 18), date(2022, 6, 17)),
@@ -158,7 +160,21 @@ def _nav_on_or_before(
     return pos
 
 
-def _stress_scenarios(points: list[tuple[date, float]]) -> list[dict[str, Any]]:
+def _window_return(
+    points: list[tuple[date, float]], start_dt: date, end_dt: date
+) -> float | None:
+    dates = [dt for dt, _ in points]
+    s_idx = _nav_on_or_before(dates, points, start_dt)
+    e_idx = _nav_on_or_before(dates, points, end_dt)
+    if s_idx is None or e_idx is None or e_idx <= s_idx or points[s_idx][1] <= 0:
+        return None
+    return round((points[e_idx][1] / points[s_idx][1] - 1.0) * 100.0, 2)
+
+
+def _stress_scenarios(
+    points: list[tuple[date, float]],
+    benchmark_points: list[tuple[date, float]] | None = None,
+) -> list[dict[str, Any]]:
     dates = [dt for dt, _ in points]
     results: list[dict[str, Any]] = []
 
@@ -199,6 +215,11 @@ def _stress_scenarios(points: list[tuple[date, float]]) -> list[dict[str, Any]]:
                     recovery_dt = dt
                     break
 
+        bench_ret = (
+            _window_return(benchmark_points, points[s_idx][0], points[e_idx][0])
+            if benchmark_points
+            else None
+        )
         results.append(
             {
                 "name": label,
@@ -208,13 +229,69 @@ def _stress_scenarios(points: list[tuple[date, float]]) -> list[dict[str, Any]]:
                 "return_pct": ret_pct,
                 "max_drawdown_pct": round(max_dd, 2),
                 "recovery_date": recovery_dt,
+                "benchmark_return_pct": bench_ret,
+                "excess_return_pct": (
+                    round(ret_pct - bench_ret, 2) if bench_ret is not None else None
+                ),
             }
         )
 
     return results
 
 
-def compute_fund_analytics(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _return_distribution(monthly_vals: list[float], n_bins: int = 20) -> dict[str, Any] | None:
+    """Moments and histogram of monthly returns (in %)."""
+    n = len(monthly_vals)
+    if n < 12:
+        return None
+    rets = [r * 100.0 for r in monthly_vals]
+    mean = sum(rets) / n
+    var = sum((x - mean) ** 2 for x in rets) / (n - 1)
+    std = math.sqrt(var)
+    skew = kurt = None
+    if std > 0:
+        m2 = sum((x - mean) ** 2 for x in rets) / n
+        m3 = sum((x - mean) ** 3 for x in rets) / n
+        m4 = sum((x - mean) ** 4 for x in rets) / n
+        skew = round(m3 / m2**1.5, 4)
+        kurt = round(m4 / m2**2 - 3.0, 4)
+
+    lo, hi = min(rets), max(rets)
+    width = (hi - lo) / n_bins if hi > lo else 1.0
+    counts = [0] * n_bins
+    for x in rets:
+        counts[min(int((x - lo) / width), n_bins - 1)] += 1
+    bins = [
+        {
+            "lower_pct": round(lo + i * width, 4),
+            "upper_pct": round(lo + (i + 1) * width, 4),
+            "count": c,
+        }
+        for i, c in enumerate(counts)
+    ]
+    return {
+        "frequency": "MONTHLY",
+        "observations": n,
+        "mean_pct": round(mean, 4),
+        "std_dev_pct": round(std, 4),
+        "skewness": skew,
+        "excess_kurtosis": kurt,
+        "positive_pct": round(100.0 * sum(1 for x in rets if x > 0) / n, 2),
+        "best_pct": round(hi, 4),
+        "worst_pct": round(lo, 4),
+        "bins": bins,
+    }
+
+
+def compute_fund_analytics(
+    rows: list[dict[str, Any]],
+    benchmark_points: list[tuple[date, float]] | None = None,
+) -> dict[str, Any]:
+    """
+    VaR/CVaR, rolling volatility, drawdown episodes, stress scenarios (with the benchmark's
+    return over the same windows when ``benchmark_points`` is given) and the monthly return
+    distribution.
+    """
     points = [(r["nav_date"], float(r["nav"])) for r in rows if float(r["nav"]) > 0]
     if len(points) < 2:
         return {
@@ -224,6 +301,7 @@ def compute_fund_analytics(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "rolling_volatility_1y": [],
             "drawdown_episodes": [],
             "stress_scenarios": [],
+            "return_distribution": None,
         }
 
     dates = [dt for dt, _ in points]
@@ -264,15 +342,17 @@ def compute_fund_analytics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "var_metrics": var_metrics,
         "rolling_volatility_1y": _rolling_vol_1y(daily_rets, periods_per_year),
         "drawdown_episodes": _drawdown_episodes(points),
-        "stress_scenarios": _stress_scenarios(points),
+        "stress_scenarios": _stress_scenarios(points, benchmark_points),
+        "return_distribution": _return_distribution(monthly_vals),
     }
 
 
 def compute_correlation_matrix(
-    scheme_codes: list[int],
-    series_map: dict[int, list[tuple[date, float]]],
+    scheme_codes: list[Any],
+    series_map: dict[Any, list[tuple[date, float]]],
     min_observations: int = 60,
 ) -> tuple[list[list[float | None]], list[list[int]]]:
+    """Pairwise Pearson correlation of daily returns; keys may be any hashable series id."""
     ret_maps: dict[int, dict[date, float]] = {
         code: dict(_daily_returns(series_map.get(code, []))) for code in scheme_codes
     }

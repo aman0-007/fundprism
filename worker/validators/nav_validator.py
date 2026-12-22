@@ -64,3 +64,56 @@ def validate_nav_batch(
         valid.append(rec)
 
     return valid, anomalies
+
+
+@dataclass(frozen=True)
+class PendingAnomaly:
+    anomaly_id: int
+    scheme_code: int
+    nav_date: date
+    incoming_nav: float
+
+
+def confirm_pending_anomalies(
+    incoming: list[NavRecord],
+    pending: dict[int, PendingAnomaly],
+    threshold_pct: float | None = None,
+) -> tuple[list[NavRecord], list[NavRecord], list[int]]:
+    """
+    Resolves quarantined NAV jumps that turned out to be genuine.
+
+    A pending anomaly (a > threshold move vs. the last stored NAV) is *confirmed* when a later
+    NAV for the same scheme stays within the threshold of the quarantined value, i.e. the new
+    price level persisted (face-value change, segregation, genuine crash or rally). Without
+    this, every subsequent day would also be quarantined and the series would freeze.
+
+    Returns (remaining_records, confirmed_records, confirmed_anomaly_ids) where
+    ``confirmed_records`` contains both the quarantined NAV and the confirming NAV.
+    """
+    limit = threshold_pct if threshold_pct is not None else get_settings().nav_anomaly_threshold_pct
+    remaining: list[NavRecord] = []
+    confirmed: list[NavRecord] = []
+    confirmed_ids: list[int] = []
+
+    for rec in incoming:
+        anomaly = pending.get(rec.scheme_code)
+        if (
+            anomaly is None
+            or rec.nav <= 0
+            or anomaly.incoming_nav <= 0
+            or rec.nav_date <= anomaly.nav_date
+        ):
+            remaining.append(rec)
+            continue
+
+        drift_pct = abs(rec.nav / anomaly.incoming_nav - 1.0) * 100.0
+        if drift_pct <= limit:
+            confirmed.append(
+                NavRecord(anomaly.scheme_code, anomaly.nav_date, anomaly.incoming_nav)
+            )
+            confirmed.append(rec)
+            confirmed_ids.append(anomaly.anomaly_id)
+        else:
+            remaining.append(rec)
+
+    return remaining, confirmed, confirmed_ids

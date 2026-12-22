@@ -8,16 +8,24 @@ router = APIRouter(prefix="/api/v1", tags=["Screener & Search"])
 
 _SORT_PATTERN = (
     "^(ret_1y|ret_3y|ret_5y|std_dev_3y|alpha_3y|sharpe_3y|sortino_3y|"
-    "max_drawdown|upside_capture_3y|downside_capture_3y|aum_cr|ber_pct)$"
+    "max_drawdown|upside_capture_3y|downside_capture_3y|aum_cr|ber_pct|"
+    "treynor_3y|information_ratio_3y|tracking_error_3y|beta_3y|r_squared_3y)$"
 )
 
 
-@router.get("/screener", response_model=ScreenerResponse)
+@router.get(
+    "/screener",
+    response_model=ScreenerResponse,
+    summary="Filter and sort funds by category, AMC and pre-computed metrics",
+)
 def screener(
-    category: str | None = None,
-    amc_name: str | None = None,
+    category: str | None = Query(None, description="Substring of the raw AMFI category"),
+    amc_name: str | None = Query(None, description="Substring of the AMC name"),
+    sebi_category: str | None = Query(
+        None, description="Exact normalized SEBI category (see /screener/filters)"
+    ),
     plan_type: str = Query("DIRECT", pattern="^(DIRECT|REGULAR)$"),
-    option_type: str = Query("GROWTH", pattern="^(GROWTH|IDCW)$"),
+    option_type: str = Query("GROWTH", pattern="^(GROWTH|IDCW|BONUS)$"),
     only_with_metrics: bool = True,
     sort_by: str = Query("ret_3y", pattern=_SORT_PATTERN),
     sort_dir: str = Query("desc", pattern="^(asc|desc)$"),
@@ -25,7 +33,7 @@ def screener(
     offset: int = Query(0, ge=0),
 ) -> ScreenerResponse:
     cache_key = (
-        f"fundprism:screener:{category}:{amc_name}:{plan_type}:{option_type}:"
+        f"fundprism:screener:{category}:{amc_name}:{sebi_category}:{plan_type}:{option_type}:"
         f"{only_with_metrics}:{sort_by}:{sort_dir}:{limit}:{offset}"
     )
     cached = cache_get(cache_key)
@@ -35,6 +43,7 @@ def screener(
     total, items = screener_repo.query_screener(
         category=category,
         amc_name=amc_name,
+        sebi_category=sebi_category,
         plan_type=plan_type,
         option_type=option_type,
         only_with_metrics=only_with_metrics,
@@ -48,7 +57,11 @@ def screener(
     return resp
 
 
-@router.get("/search", response_model=list[SearchResultItem])
+@router.get(
+    "/search",
+    response_model=list[SearchResultItem],
+    summary="Search funds by name, AMC or scheme code",
+)
 def search(
     q: str = Query(..., min_length=2, max_length=100),
     limit: int = Query(15, ge=1, le=50),
@@ -57,7 +70,11 @@ def search(
     return [SearchResultItem(**r) for r in rows]
 
 
-@router.get("/screener/filters", response_model=ScreenerFiltersResponse)
+@router.get(
+    "/screener/filters",
+    response_model=ScreenerFiltersResponse,
+    summary="Filter options: raw categories, normalized SEBI categories and AMCs",
+)
 def screener_filters() -> ScreenerFiltersResponse:
     cache_key = "fundprism:screener:filters"
     cached = cache_get(cache_key)
