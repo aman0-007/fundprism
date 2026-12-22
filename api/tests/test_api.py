@@ -2,6 +2,9 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
+# Present in both the full and the limited (5-AMC) bootstrap; see BACKEND_GUIDE.md.
+FUND = 118989  # HDFC Mid Cap Fund - Direct Growth
+
 
 def test_health() -> None:
     with TestClient(app) as client:
@@ -12,13 +15,13 @@ def test_health() -> None:
 
 def test_fund_detail_and_charts() -> None:
     with TestClient(app) as client:
-        detail = client.get("/api/v1/funds/122639")
+        detail = client.get(f"/api/v1/funds/{FUND}")
         assert detail.status_code == 200
         body = detail.json()
-        assert body["scheme_code"] == 122639
+        assert body["scheme_code"] == FUND
         assert body["metrics"] is not None
 
-        charts = client.get("/api/v1/funds/122639/charts")
+        charts = client.get(f"/api/v1/funds/{FUND}/charts")
         assert charts.status_code == 200
         assert len(charts.json()["drawdown"]) > 0
 
@@ -39,7 +42,7 @@ def test_sip_backtest() -> None:
         resp = client.get(
             "/api/v1/tools/backtest",
             params={
-                "scheme_code": 122639,
+                "scheme_code": FUND,
                 "mode": "SIP",
                 "amount": 10000,
                 "start_date": "2021-01-01",

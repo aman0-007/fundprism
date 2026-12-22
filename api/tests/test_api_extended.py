@@ -4,7 +4,15 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-FUND = 122639
+# Present in both the full and the limited (5-AMC) bootstrap; see BACKEND_GUIDE.md.
+FUND = 118989  # HDFC Mid Cap Fund - Direct Growth
+OTHER = 119775  # Kotak Mid Cap Fund - Direct Growth
+
+
+def _benchmark_id(client: TestClient, code: str) -> int:
+    """Benchmark ids depend on insert order, so tests resolve them by code."""
+    return next(b["benchmark_id"] for b in client.get("/api/v1/benchmarks").json()
+                if b["code"] == code)
 
 
 def test_openapi_documents_all_routes() -> None:
@@ -59,17 +67,18 @@ def test_peer_category_and_status_endpoints() -> None:
 
 def test_tools_extensions() -> None:
     with TestClient(app) as client:
+        nifty50 = _benchmark_id(client, "NIFTY50_TRI")
         corr = client.get("/api/v1/tools/correlation",
-                          params={"scheme_codes": f"{FUND},118989", "benchmark_ids": "2"})
+                          params={"scheme_codes": f"{FUND},{OTHER}", "benchmark_ids": nifty50})
         assert corr.status_code == 200
         body = corr.json()
         assert len(body["matrix"]) == 3 and body["labels"][2] == "NIFTY50_TRI"
         assert body["as_of_date"] is not None
         missing = client.get("/api/v1/tools/correlation",
-                             params={"scheme_codes": f"{FUND},118989", "benchmark_ids": "9999"})
+                             params={"scheme_codes": f"{FUND},{OTHER}", "benchmark_ids": "9999"})
         assert missing.status_code == 404
         matrix = client.get("/api/v1/tools/overlap-matrix",
-                            params={"scheme_codes": f"{FUND},118989"})
+                            params={"scheme_codes": f"{FUND},{OTHER}"})
         assert matrix.status_code == 200
         assert matrix.json()["matrix"][0][1] == matrix.json()["matrix"][1][0]
 

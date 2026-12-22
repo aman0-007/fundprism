@@ -24,6 +24,9 @@ _MATURITY_BUCKETS: tuple[tuple[str, float], ...] = (
 )
 _COMPLETE_RANGE = (95.0, 105.0)
 _STYLE_TILT = 0.10  # +/-10 % valuation premium vs market separates value/blend/growth
+# Style box only for portfolios with a real equity sleeve: debt/liquid funds holding 1-2 %
+# equity (or index-membership noise) must not be labelled LARGE/MID/SMALL.
+_MIN_STYLE_EQUITY_PCT = 10.0
 
 
 @dataclass(frozen=True)
@@ -136,7 +139,7 @@ def _style_value(
 def _style_size(cap_weights: dict[str, float]) -> str | None:
     known = {k: v for k, v in cap_weights.items() if k in _SIZE_SCORE and v > 0}
     total = sum(known.values())
-    if total <= 0:
+    if total < _MIN_STYLE_EQUITY_PCT:
         return None
     score = sum(_SIZE_SCORE[k] * v for k, v in known.items()) / total
     if score <= 1.5:
@@ -226,7 +229,10 @@ def compute_portfolio_stats(
         portfolio_pe=round(pe, 4) if pe is not None else None,
         portfolio_pb=round(pb, 4) if pb is not None else None,
         style_size=_style_size(cap_weights),
-        style_value=_style_value(pe, pb, market_pe, market_pb),
+        style_value=(
+            _style_value(pe, pb, market_pe, market_pb)
+            if equity_total >= _MIN_STYLE_EQUITY_PCT else None
+        ),
         turnover_est_pct=estimate_turnover(current_weights, previous_weights),
         is_complete=lo <= weight_sum <= hi,
         breakdowns={

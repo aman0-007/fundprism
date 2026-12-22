@@ -106,6 +106,22 @@ def test_portfolio_stats_allocation_ratings_and_style() -> None:
     assert stats.turnover_est_pct == pytest.approx(0.5 * (10 + 30 + 20))
 
 
+def test_no_style_box_for_tiny_equity_sleeve() -> None:
+    """A liquid fund holding ~1.5 % equity must not be labelled SMALL / VALUE."""
+    holdings = [
+        Holding("INE000C01011", "Small Co", "EQUITY", 1.5, market_cap="SMALL",
+                pe=10.0, pb=1.0),
+        Holding("INE000D14AB1", "Some CP", "DEBT", 88.5,
+                maturity_date=date(2027, 1, 15), ytm_pct=7.0),
+        Holding("NONISIN_Y", "TREPS", "CASH", 10.0),
+    ]
+    stats = compute_portfolio_stats(holdings, date(2026, 11, 30),
+                                    market_pe=20.0, market_pb=3.0)
+    assert stats.small_cap_pct == 1.5
+    assert stats.style_size is None
+    assert stats.style_value is None
+
+
 def test_rating_buckets() -> None:
     assert rating_bucket("CRISIL AAA") == "AAA"
     assert rating_bucket("ICRA A1+") == "AAA"

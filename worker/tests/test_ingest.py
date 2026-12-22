@@ -43,6 +43,17 @@ def test_asset_class_uses_isin_structure_for_unlabelled_debt() -> None:
     assert _infer_asset_class({}, "TREPS", has_isin=False) == "CASH"
 
 
+def test_isin_overrides_provider_equity_label_for_cp_and_cd() -> None:
+    cp = {"isin": "INE280A14633", "asset_type": "EQUITY"}  # commercial paper (type 14)
+    cd = {"isin": "INE084A16GL8", "asset_type": "EQUITY"}  # certificate of deposit (type 16)
+    assert _infer_asset_class(cp, "TITAN COMPANY LTD. CP 03-12-26", has_isin=True) == "DEBT"
+    assert _infer_asset_class(cd, "BANK OF INDIA CD 11-12-26", has_isin=True) == "DEBT"
+    reit = {"isin": "INE2OVN25015", "asset_type": "EQUITY"}  # REIT units (type 25)
+    assert _infer_asset_class(reit, "Bagmane Prime Office REIT", has_isin=True) == "OTHER"
+    # Provider label still used when the ISIN is not conclusive
+    assert _infer_asset_class({"asset_type": "CASH"}, "Net Receivables", has_isin=False) == "CASH"
+
+
 def test_quarantined_jump_is_confirmed_by_next_nav() -> None:
     pending = {7: PendingAnomaly(1, 7, date(2026, 12, 17), 50.0)}
     incoming = [

@@ -2,13 +2,33 @@
 
 This document is the complete technical reference for building, deploying, operating, and maintaining the FundPrism backend.
 
+For the chart-by-chart map of API endpoints and response fields, see [`CHARTS_API.md`](CHARTS_API.md).
+
 ---
 
 ## 1. Environment Variables (`.env`)
 
-Never commit `.env` to Git. Keep `.env.example` updated as the single source of truth.
+Never commit `.env` to Git. Copy `.env.example` to `.env` and fill it in.
 
-See `.env.example` for all required variables (`POSTGRES_*`, `DATABASE_URL` with `?sslmode=disable`, `REDIS_URL`, worker settings, and RapidAPI keys).
+`.env.example` holds the required variables: `POSTGRES_*`, `DATABASE_URL` (with `?sslmode=disable`), `REDIS_URL`, API settings, `TZ`, `MFAPI_BASE_URL`, `AMFI_NAV_URL`, `RISK_FREE_RATE_PCT`, `NAV_ANOMALY_THRESHOLD_PCT` and the RapidAPI `HOLDINGS_API_*` keys.
+
+The worker also reads these **optional** variables (defaults in `worker/core/config.py`; they are not in `.env.example`):
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `HOLDINGS_AUM_UNIT` | `none` | Unit of the holdings API's AUM (`crore`, `lakh`, `rupee`). `none` ignores it; AMFI AUM is used instead |
+| `BACKFILL_INCLUDE_REGULAR` | `true` | `backfill_history` also loads Regular plans (needed for pre-2013 history such as the 2008 stress test) |
+| `GAP_REPAIR_MAX_SCHEMES` | `150` | Schemes re-fetched from MFapi per nightly run when recent NAVs are missing |
+| `STALE_SCHEME_DAYS` | `45` | Days absent from AMFI's daily file before a scheme is marked inactive |
+| `REFERENCE_DATA_DIR` | `data/reference` | Drop folder for reference-data CSV/JSON imports |
+| `REFERENCE_FEEDS` | empty | JSON `{dataset: [urls]}` fetched by the reference sync |
+| `AMFI_API_BASE_URL` / `AMFI_API_TIMEOUT_SEC` | `https://www.amfiindia.com` / `180` | AMFI disclosure endpoints (AAUM, TER) |
+| `AMFI_SYNC_IN_NIGHTLY` | `true` | Run the incremental AMFI AUM/TER sync inside the nightly pipeline |
+| `AMFI_AAUM_RECENT_YEARS` | `2` | Financial years of AAUM quarters re-checked nightly |
+| `AMFI_TER_RECENT_MONTHS` / `AMFI_TER_REFRESH_DAYS` | `2` / `7` | Closed TER months re-checked nightly; refresh interval for the running month |
+| `AMFI_TER_HISTORY_MONTHS` | `36` | TER history loaded by `amfi_disclosures --full` |
+| `MIN_PEER_GROUP_SIZE` | `5` | Smallest category/plan group that gets peer ranks |
+| `FACTOR_WINDOW_MONTHS` | `36` | Trailing window for factor regressions |
 
 ---
 
@@ -33,31 +53,33 @@ docker compose --profile tools build worker
 | `make up` | Starts `db`, `redis`, and `api` in detached mode |
 | `make down` | Stops and removes running containers (preserves DB volume) |
 | `make logs` | Tails live logs for `api`, `db`, and `redis` |
+| `make migrate-up` / `make migrate-down` | Applies all pending migrations / rolls back the last one |
 | `make db-shell` | Opens an interactive `psql` session inside `mf_db` |
 | `make flush-cache` | Runs `FLUSHDB` on `mf_redis` |
 | `make run-worker` | Runs the nightly pipeline (`jobs.nightly_pipeline`) once |
 | `make run-holdings` | Runs the monthly holdings sync (`jobs.monthly_holdings`) once |
+| `make bootstrap-prod` | One-time production data load (see §4) |
 | `make lint` | Runs `ruff check .` on both `worker` and `api` |
 | `make test` | Runs `pytest` on both `worker` and `api` |
-| `make reset-db` | **Destructive:** Wipes DB volume, restarts DB/Redis, and re-runs migrations |
+| `make reset-db` | **Destructive:** Wipes DB volume, restarts DB/Redis, and re-runs migrations. It stops the API too (`docker compose down -v`): run `make up` afterwards |
+
+Jobs without a Make target run as `docker compose --profile tools run --rm worker python -m jobs.<name> [args]` (see §7).
 
 ---
 
 ## 3. Database Migrations
 
-Migrations live in `db/migrations/` and run via the `migrate` tool container (`--profile tools`).
+Migrations live in `db/migrations/` and run via the `migrate` tool container (`--profile tools`). All migrations after `0002` are additive.
 
-- **`0001_init_schema.{up,down}.sql`**: Creates core tables (`funds`, `nav_history`, `benchmarks`, `benchmark_history`, `fund_metrics_latest`, `fund_chart_series`, `fund_holdings`, `nav_anomalies`) and indexes.
-- **`0002_nav_hypertable_compression.{up,down}.sql`**: Converts `nav_history` and `benchmark_history` into TimescaleDB hypertables and enables compression policies for long-term storage efficiency.
+| Migration | Contents |
+| :--- | :--- |
+| `0001_init_schema` | Core tables: `funds`, `nav_history`, `benchmarks`, `benchmark_history`, `fund_metrics_latest`, `fund_chart_series`, `fund_holdings`, `nav_anomalies` |
+| `0002_nav_hypertable_compression` | Converts `nav_history` and `benchmark_history` into TimescaleDB hypertables (1-year chunks) with compression after 30 days |
+| `0003_analytics_reference_data` | Fund taxonomy columns (`sebi_category`, `category_group`, `amfi_last_seen`, `history_backfilled_at`, `benchmark_source`, `BONUS` option); benchmark provenance (`source`, `proxy_scheme_code`); richer holdings columns; new tables `benchmark_constituents`, `benchmark_chart_series`, `security_master`, `security_valuations`, `fund_facts_monthly`, `fund_portfolio_stats`, `fund_managers`, `fund_profile`, `risk_free_rates`, `factor_returns`, `fund_factor_exposures`, `fund_attribution`, `fund_peer_ranks`, `category_return_stats`, `fund_metrics_history`, `job_runs`, `reference_imports`; extra risk ratios on `fund_metrics_latest`; anomaly resolution columns |
+| `0004_derived_reference_provenance` | `benchmark_constituents.source` (official imports win over `DERIVED_PROXY_HOLDINGS`) |
+| `0005_amfi_disclosures` | `fund_aum_quarterly` (AMFI quarterly average AUM), `amfi_disclosure_loads` (resumable load ledger), `funds.aum_as_of_date / aum_source / ter_as_of_date`, `fund_facts_monthly.ter_source` |
 
-### Commands
-```bash
-# Apply all pending migrations
-make migrate-up
-
-# Roll back the last migration
-make migrate-down
-```
+Check the applied version with `SELECT version, dirty FROM schema_migrations;` (expected: `5`, `f`).
 
 ---
 
@@ -84,108 +106,258 @@ make bootstrap-prod
 ```
 **What `bootstrap-prod` executes in order:**
 1. **`0/5` (`make migrate-up`)**: Creates all tables and TimescaleDB hypertables.
-2. **`1/5` (`nightly_pipeline`)**: Seeds all ~14,500 AMFI schemes into the `funds` table.
-3. **`2/5` (`jobs.seed_benchmarks`)**: Seeds Nifty 50, Nifty Midcap 150, and Nifty Smallcap 250 Direct Growth index funds as proxy benchmarks and maps `benchmark_id` to matching schemes.
-4. **`3/5` (`jobs.backfill_history`)**: Pulls 10+ years of NAV history from `MFapi.in` for all active Direct Growth funds. *(100% resumable—skips schemes that already have 30+ rows in `nav_history`. Takes ~15–20 minutes.)*
-5. **`4/5` (`nightly_pipeline`)**: Runs the full quant engine over the newly backfilled history, populating `fund_metrics_latest` and `fund_chart_series`, then flushes Redis.
-6. **`5/5` (`jobs.monthly_holdings`)**: Pulls monthly SEBI stock holdings, AUM, and expense ratios for all active Direct Growth funds, then flushes Redis.
+2. **`1/5` (`nightly_pipeline`)**: Seeds all ~14,500 AMFI schemes into `funds` (normalized SEBI category) with today's NAV, loads the reference drop folder, syncs recent AMFI data (6 AAUM quarters, 3 TER months) and derives category-based profiles. *No metrics yet (`Processed: 0`) and no index proxies: both need NAV history.*
+3. **`2/5` (`jobs.seed_benchmarks`)**: Loads full history for the 3 pinned proxy benchmarks (Nifty 50 ← 120716, Midcap 150 ← 147622, Smallcap 250 ← 147623) and maps schemes to them.
+4. **`3/5` (`jobs.backfill_history`)**: Pulls full NAV history from `MFapi.in` for active Growth schemes (Direct and, by default, Regular). *Resumable: progress is tracked in `funds.history_backfilled_at`.*
+5. **`4/5` (`nightly_pipeline`)**: Creates the other 10 index proxy benchmarks (Nifty 100/500, Next 50, LargeMidcap 250, Multicap 50:25:25, factor indices, Sensex) from the longest-running backfilled index fund for each, remaps schemes, derives the risk-free rate from the oldest Direct liquid fund, then runs the quant engine (`fund_metrics_latest`, `fund_metrics_history`, `fund_chart_series`, `benchmark_chart_series`).
+6. **`5/5` (`jobs.monthly_holdings`)**: Pulls monthly portfolio holdings (and TER) for active Direct Growth funds via RapidAPI, then derives benchmark constituents and market-cap classes from the index proxy funds' holdings.
 
-### Step 4: Reverse Proxy & Firewall
+### Step 4: Finish the Bootstrap (not part of `bootstrap-prod`)
+```bash
+# Full AMFI history: quarterly AUM since 2010 + 36 months of TER
+docker compose --profile tools run --rm worker python -m jobs.amfi_disclosures --full
+
+# Peer ranks, category stats, portfolio stats, factor exposures, attribution over full history
+docker compose --profile tools run --rm worker python -m jobs.monthly_analytics --full
+```
+Without these, `/aum-history`, `/peer-ranks`, the category endpoints, `/portfolio`, `/factor-exposure` and `/attribution` stay empty.
+
+Measured on 2026-12-22 (limited run below): `amfi_disclosures --full` ≈ 32 min (66 AAUM quarters, 37 TER months), `monthly_analytics --full` < 1 min.
+
+### Limited (Dev / Test) Bootstrap
+
+A full backfill takes hours and the holdings step makes one RapidAPI call per Direct Growth fund (~2,000+). To load a working subset instead, run the `bootstrap-prod` steps one by one with scheme lists. The subset **must** include these dependencies, or derived data is missing:
+
+| Include | Why |
+| :--- | :--- |
+| All active Direct Growth **index funds** in the backfill | The 10 extra proxy benchmarks are chosen from index funds that have NAV history (otherwise missing or picked from short histories) |
+| A long-running Direct **liquid fund** (e.g. 103734) in the backfill | Source of the derived risk-free rate (else Sharpe/alpha use the flat `RISK_FREE_RATE_PCT`) |
+| Proxy funds **147666** (Nifty 100), **147622** (Midcap 150), **147623** (Smallcap 250) in the holdings sync | Market-cap classes (large/mid/small split, style size) and benchmark constituents are derived from their holdings |
+
+Verified sequence (5 AMCs, Direct Growth only, 20 holdings funds + 3 proxy funds; ≈ 55 min end to end):
+```bash
+W="docker compose --profile tools run --rm worker"
+make reset-db && make up                       # 0/5 clean DB + migrations, API back up
+$W                                             # 1/5 fund master (~4 min)
+$W python -m jobs.seed_benchmarks              # 2/5 pinned proxies (<1 min)
+
+# 3/5 backfill: chosen AMCs + all index funds + liquid fund (736 schemes, ~6 min)
+# (export POSTGRES_USER / POSTGRES_DB from .env first)
+CODES=$(docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
+  SELECT scheme_code FROM funds
+  WHERE is_active AND plan_type = 'DIRECT' AND option_type = 'GROWTH'
+    AND (amc_name IN ('ICICI Prudential Mutual Fund', 'HDFC Mutual Fund', 'SBI Mutual Fund',
+                      'Nippon India Mutual Fund', 'Kotak Mahindra Mutual Fund')
+         OR sebi_category LIKE 'Index Fund%' OR scheme_code = 103734);")
+$W python -m jobs.backfill_history $CODES
+
+$W                                             # 4/5 quant engine + 10 index proxies (~5 min)
+$W python -m jobs.monthly_holdings <20 scheme codes> 147666 147622 147623   # 5/5
+$W python -m jobs.amfi_disclosures --full      # step 4 (~32 min)
+$W python -m jobs.monthly_analytics --full     # step 4
+```
+Limits of a subset: peer groups contain only the loaded AMCs, and portfolio/overlap endpoints answer only for funds with synced holdings (and their sibling plans).
+
+### Step 5: Reverse Proxy & Firewall
 
 - Configure the host-level Nginx reverse proxy with your domain name to terminate HTTPS and forward API traffic to the Docker-hosted API service on port `8000`.
 - Keep PostgreSQL (`5432`) and Redis (`6379`) blocked from the public internet using your VPS firewall (`ufw` / security groups). Only expose ports `80` and `443`.
+- The API container runs `uvicorn --reload` with the source bind-mounted (`docker-compose.yml`). For production, drop `--reload` and the `./api:/app` volume.
 
 ---
 
 ## 5. Production Cron Jobs
 
-Open crontab on the VPS (`crontab -e`) and add these two schedules (adjust `/path/to/fundprism` to your actual directory):
+Open crontab on the VPS (`crontab -e`) and add these schedules (adjust `/path/to/fundprism` to your actual directory):
 
 ```cron
-# 1. Nightly NAV sync, proxy benchmarks, quant calculations & Redis cache flush (11:30 PM IST)
+# 1. Nightly: AMFI NAV sync, reference imports, incremental AMFI AUM/TER, benchmarks, quant metrics, cache invalidation (11:30 PM IST)
 30 23 * * * cd /path/to/fundprism && docker compose --profile tools run --rm worker >> /var/log/fundprism-nightly.log 2>&1
 
-# 2. Monthly SEBI holdings, AUM & expense ratio sync (12th of every month, 2:00 AM IST)
+# 2. Monthly portfolio holdings & TER sync (12th of every month, 2:00 AM IST)
 0 2 12 * * cd /path/to/fundprism && docker compose --profile tools run --rm worker python -m jobs.monthly_holdings >> /var/log/fundprism-holdings.log 2>&1
+
+# 3. Monthly analytics: peer ranks, portfolio stats, factors, attribution (12th, 4:00 AM IST, after holdings)
+0 4 12 * * cd /path/to/fundprism && docker compose --profile tools run --rm worker python -m jobs.monthly_analytics >> /var/log/fundprism-analytics.log 2>&1
 ```
 
-*Note: SEBI mandates AMCs publish monthly portfolios within 10 working days of month-end, so running the holdings job on the 12th captures fresh disclosures reliably.*
+*Notes:*
+- SEBI requires AMCs to publish monthly portfolios within 10 working days of month-end, so the 12th captures fresh disclosures.
+- AMFI quarterly AUM and monthly TER are refreshed incrementally inside the nightly job (`AMFI_SYNC_IN_NIGHTLY`); the step is fail-open, so an AMFI outage does not block NAVs.
+- Every job records a row in `job_runs`; check `GET /api/v1/data-status` for the last success of each job and the freshness of each dataset.
 
 ---
 
 ## 6. Codebase Reference (File-by-File)
 
-### `api/` — FastAPI Application
+### `api/` — FastAPI Application (v1.2.0, read-only, all `GET`)
 | File | Responsibility |
 | :--- | :--- |
-| `api/app/main.py` | FastAPI app entrypoint, CORS middleware, router registration, lifespan pool startup/shutdown |
+| `api/app/main.py` | App entrypoint, OpenAPI description/tags, CORS, router registration, lifespan pool startup/shutdown |
 | `api/app/core/config.py` | Pydantic `BaseSettings` loader for `DATABASE_URL`, `REDIS_URL`, and app settings |
 | `api/app/core/db.py` | `psycopg_pool` connection pool and `get_connection()` context manager (`dict_row` factory) |
-| `api/app/core/cache.py` | Fail-open Redis client (`get_redis`, `cache_get`, `cache_set` with 12h default TTL) |
-| `api/app/routes/health.py` | `GET /health` checking PostgreSQL (`SELECT 1`) and Redis (`PING`) |
-| `api/app/routes/funds.py` | Cached routes for fund detail, NAV history, pre-computed charts, and latest holdings |
-| `api/app/routes/screener.py` | Cached `/screener` and `/screener/filters` routes, plus uncached `/search` autocomplete |
-| `api/app/routes/tools.py` | Cached `/tools/overlap` and live `/tools/backtest` (Newton-Raphson XIRR solver) |
-| `api/app/repositories/fund_repo.py` | SQL queries for fund details, NAV periods, `fund_chart_series`, and latest `fund_holdings` |
-| `api/app/repositories/screener_repo.py` | Dynamic SQL builder for screener filtering/sorting, distinct filter dropdowns, and search |
-| `api/app/repositories/tools_repo.py` | SQL `INNER JOIN` on `stock_isin` for overlap calculation and date-range NAV queries |
-| `api/app/schemas/*.py` | Pydantic v2 response models for `fund`, `screener`, and `tools` endpoints |
-| `api/tests/test_api.py` | Automated API integration/unit tests |
+| `api/app/core/cache.py` | Fail-open Redis client; `cache_key()` (`fundprism:` prefix), `cache_get/set`, read-through `cached()` with 12h TTL |
+| **Routes** | |
+| `api/app/routes/common.py` | Shared query-param types (`Period`, `StartDate`, `PlanType`…), 404 helpers, `cached_model` / `cached_list` |
+| `api/app/routes/health.py` | `GET /health` checking PostgreSQL and Redis |
+| `api/app/routes/funds.py` | `/funds/{c}` detail, `/nav`, `/charts`, `/analytics` (VaR, rolling vol, drawdown episodes, stress tests, distribution), `/holdings` |
+| `api/app/routes/fund_performance.py` | `/benchmark-comparison`, `/rolling-risk`, `/peers`, `/peer-ranks` |
+| `api/app/routes/fund_portfolio.py` | `/portfolio`, `/portfolio/history`, `/holdings/dates`, `/attribution`, `/factor-exposure` |
+| `api/app/routes/fund_facts.py` | `/facts/history`, `/aum-history`, `/managers`, `/profile` |
+| `api/app/routes/categories.py` | `/categories`, `/categories/{cat}/stats`, `/categories/{cat}/quartile-heatmap` |
+| `api/app/routes/benchmarks.py` | `/benchmarks`, `/benchmarks/{b}/series`, `/charts`, `/constituents` |
+| `api/app/routes/screener.py` | Cached `/screener` and `/screener/filters`; uncached `/search` |
+| `api/app/routes/tools.py` | `/tools/overlap`, `/overlap-matrix`, `/backtest` (SIP/lump sum, Newton-Raphson XIRR), `/correlation` |
+| `api/app/routes/meta.py` | Uncached `/data-status` (dataset freshness + latest job runs) |
+| **Services** | |
+| `api/app/services/analytics.py` | VaR/CVaR, rolling volatility, drawdown episodes, stress scenarios, return distribution, correlation matrix |
+| `api/app/services/performance.py` | Fund vs benchmark vs category comparisons, peer views, rank history |
+| `api/app/services/portfolio.py` | Portfolio views from holdings stats, factsheet facts and benchmark constituents (sibling-plan fallback) |
+| `api/app/services/fund_facts.py` | Facts/AUM/flow history, managers, profile (costs, tax, investor fit, AMC scorecard) |
+| `api/app/services/tax_rules.py` | Capital-gains rules (Finance (No. 2) Act 2024) |
+| `api/app/services/series.py` | Time-series alignment helpers |
+| **Repositories** | |
+| `api/app/repositories/common.py` | Period patterns, window start / effective period helpers |
+| `api/app/repositories/fund_repo.py` | Fund detail, NAV periods, `fund_chart_series`, holdings |
+| `api/app/repositories/performance_repo.py` | Fund context (category, plan, benchmark), peers, peer ranks |
+| `api/app/repositories/portfolio_repo.py` | Portfolio stats, holdings snapshots, attribution, factor exposures |
+| `api/app/repositories/facts_repo.py` | Monthly facts, quarterly AAUM, managers, profile, AMC aggregates |
+| `api/app/repositories/category_repo.py` | Category list, category return stats, calendar-year rank matrix |
+| `api/app/repositories/benchmark_repo.py` | Benchmark list/meta, levels, chart series, constituents |
+| `api/app/repositories/screener_repo.py` | Dynamic screener SQL builder, filter options, search |
+| `api/app/repositories/tools_repo.py` | Overlap joins, NAV ranges, batch NAV/benchmark series |
+| `api/app/repositories/meta_repo.py` | Dataset freshness/row counts and job runs |
+| `api/app/schemas/*.py` | Pydantic v2 response models (`fund`, `performance`, `portfolio`, `facts`, `category`, `benchmark`, `screener`, `tools`, `meta`, `common`) |
+| `api/tests/` | `test_api.py`, `test_api_extended.py` (routes), `test_services.py` (analytics math) |
 
 ### `worker/` — Data Ingestion & Quant Engine
 | File | Responsibility |
 | :--- | :--- |
 | **Core** | |
-| `worker/core/config.py` | Loads DB, Redis, AMFI, MFapi, and RapidAPI settings from `.env` |
-| `worker/core/db.py` | PostgreSQL connection pool for batch worker writes |
-| `worker/core/cache.py` | `clear_api_cache()` helper that runs `FLUSHDB` on Redis after job completion |
-| `worker/core/logging.py` | Structured IST timestamped logger |
+| `worker/core/config.py` | Loads all worker settings from `.env` (see §1) |
+| `worker/core/db.py` | PostgreSQL connection pool for batch writes |
+| `worker/core/cache.py` | `clear_api_cache()`: deletes the API's `fundprism:*` keys (prefix scan) after a job |
+| `worker/core/job_tracking.py` | `track_job()` context manager writing `job_runs` rows (status, details) |
+| `worker/core/logging.py` | Structured IST-timestamped logger |
+| **Domain (pure rules)** | |
+| `worker/domain/taxonomy.py` | Normalizes AMFI section headers into canonical SEBI categories and groups |
+| `worker/domain/benchmarks.py` | Benchmark catalog and scheme → benchmark mapping rules |
+| `worker/domain/factors.py` | Factor definitions built from index series |
+| `worker/domain/isin.py` | Indian ISIN helpers |
+| `worker/domain/scheme_names.py` | Matches AMFI disclosure scheme names to plan-level scheme codes |
 | **Ingest Clients** | |
-| `worker/ingest/amfi_client.py` | Downloads and parses AMFI daily `NAVAll.txt` into normalized fund metadata and daily NAVs |
-| `worker/ingest/mfapi_client.py` | Fetches full 10+ year historical NAV series for a given `scheme_code` from `MFapi.in` |
-| `worker/ingest/benchmark_client.py` | Benchmark ingestion helper utilities |
-| `worker/ingest/holdings_client.py` | Fetches monthly SEBI holdings, `aum_cr`, and `expense_ratio` via RapidAPI and normalizes weights to percentages |
+| `worker/ingest/amfi_client.py` | Downloads and parses AMFI daily `NAVAll.txt` |
+| `worker/ingest/mfapi_client.py` | Fetches full historical NAV series from `MFapi.in` |
+| `worker/ingest/benchmark_client.py` | Benchmark ingestion helpers |
+| `worker/ingest/holdings_client.py` | Monthly holdings (and TER/AUM) from the RapidAPI holdings API, weights normalized to % |
+| `worker/ingest/amfi_disclosures.py` | AMFI quarterly average AUM and monthly TER disclosures |
+| `worker/ingest/reference_data.py` | Validated loader for reference datasets (CSV/JSON) |
 | **Validators** | |
-| `worker/validators/nav_validator.py` | Circuit breaker that quarantines anomalous NAV jumps/drops into `nav_anomalies` before DB writes |
-| **Quant Calculators** | |
-| `worker/calculators/returns.py` | Trailing returns (1Y/3Y/5Y/etc.), calendar-year returns, and monthly return heatmaps |
-| `worker/calculators/drawdown.py` | Peak-to-trough drawdown time series and max drawdown percentage |
-| `worker/calculators/rolling.py` | 3Y and 5Y rolling CAGR return series |
-| `worker/calculators/risk.py` | Benchmark-relative metrics: Alpha, Beta, Sharpe Ratio, R², Upside/Downside Capture |
-| `worker/calculators/passive.py` | Tracking Error and passive index replication metrics |
+| `worker/validators/nav_validator.py` | Circuit breaker that quarantines anomalous NAV moves into `nav_anomalies` |
+| **Calculators** | |
+| `worker/calculators/returns.py` | Trailing, calendar-year and monthly returns |
+| `worker/calculators/drawdown.py` | Drawdown series and max drawdown |
+| `worker/calculators/rolling.py` | 1Y/3Y/5Y rolling CAGR series |
+| `worker/calculators/risk.py` | Alpha, beta, Sharpe, Sortino, Treynor, R², information ratio, capture ratios |
+| `worker/calculators/rolling_risk.py` | Rolling 3Y Sharpe/alpha/beta and 1Y tracking error (weekly) |
+| `worker/calculators/passive.py` | Tracking error and tracking difference for index funds |
+| `worker/calculators/risk_free.py` | Risk-free curve (time-varying rate with fallback) |
+| `worker/calculators/peers.py` | Peer ranks within SEBI category × plan type, category stats |
+| `worker/calculators/portfolio.py` | Portfolio statistics from one holdings snapshot |
+| `worker/calculators/factors.py` | Factor regressions (OLS) |
+| `worker/calculators/attribution.py` | Brinson-Fachler sector attribution |
+| `worker/calculators/derived_reference.py` | Derived risk-free rate, factor spreads, cap classes |
+| `worker/calculators/sampling.py` | Series sampling helpers |
+| **Services** | |
+| `worker/services/benchmark_mapping.py` | Applies scheme → benchmark mapping |
+| `worker/services/amfi_disclosures.py` | Loads AMFI AAUM/TER into the warehouse (full or incremental) |
+| `worker/services/derived_reference.py` | Index proxies, liquid-fund risk-free rate, factor returns, constituents and cap classes derived from stored data (`DERIVED_*`; imports take precedence) |
+| `worker/services/portfolio_analytics.py` | Refreshes `fund_portfolio_stats` |
+| `worker/services/reference_import.py` | Single-file, drop-folder and feed imports |
 | **Repositories** | |
-| `worker/repositories/fund_repo.py` | Upserts AMFI scheme master records and fetches active Direct Growth scheme codes |
-| `worker/repositories/nav_repo.py` | Bulk upserts for `nav_history`, `benchmark_history`, `nav_anomalies`, and series fetchers |
-| `worker/repositories/benchmark_repo.py` | Syncs proxy index fund NAVs into `benchmark_history` and maps categories to `benchmark_id` |
-| `worker/repositories/metrics_repo.py` | Upserts pre-computed `fund_metrics_latest` and JSONB `fund_chart_series` |
-| `worker/repositories/holdings_repo.py` | Upserts `fund_holdings` and updates `aum_cr` / `ber_pct` on `funds` |
+| `worker/repositories/fund_repo.py` | Scheme master upserts, active scheme lists |
+| `worker/repositories/nav_repo.py` | `nav_history`, `benchmark_history`, `nav_anomalies` writes and series reads |
+| `worker/repositories/benchmark_repo.py` | Proxy NAV sync, benchmark chart series |
+| `worker/repositories/metrics_repo.py` | `fund_metrics_latest` (+ monthly `fund_metrics_history` snapshot), `fund_chart_series`, risk-free series |
+| `worker/repositories/holdings_repo.py` | `fund_holdings` upserts |
+| `worker/repositories/analytics_repo.py` | Peer ranks, portfolio inputs, factors, attribution storage |
+| `worker/repositories/disclosure_repo.py` | `fund_aum_quarterly`, TER facts, `amfi_disclosure_loads` |
+| `worker/repositories/derived_repo.py` | Derived reference data storage |
+| `worker/repositories/reference_repo.py` | Reference dataset persistence |
 | **Executable Jobs** | |
-| `worker/jobs/nightly_pipeline.py` | **Default worker entrypoint:** AMFI daily sync → validate → sync proxy benchmarks → compute all quant metrics/charts → flush Redis |
-| `worker/jobs/seed_benchmarks.py` | One-time setup to seed proxy benchmark index funds and map fund categories |
-| `worker/jobs/backfill_history.py` | Resumable 10+ year `MFapi.in` historical backfill (supports optional CLI scheme codes) |
-| `worker/jobs/monthly_holdings.py` | Monthly RapidAPI holdings/AUM/TER sync + Redis flush (supports optional CLI scheme codes) |
-| **Tests** | |
-| `worker/tests/test_returns.py` | Verifies trailing returns and drawdown math |
-| `worker/tests/test_risk.py` | Verifies Beta, Tracking Error, and short-history edge cases |
-| `worker/tests/test_validators.py` | Verifies the NAV circuit breaker quarantines bad rows |
+| `worker/jobs/nightly_pipeline.py` | **Default entrypoint:** AMFI master sync → reference imports + AMFI AUM/TER (incremental) + index proxies → benchmark mapping → NAV validation & upsert → gap repair → benchmark refresh & charts → risk-free rate → per-fund metrics/charts/rolling risk → cache invalidation |
+| `worker/jobs/seed_benchmarks.py` | Loads proxy benchmark history and maps schemes (`--map-only` to remap) |
+| `worker/jobs/backfill_history.py` | Resumable MFapi history backfill (`--direct-only`, optional scheme codes) |
+| `worker/jobs/monthly_holdings.py` | Monthly holdings/TER sync for active Direct Growth schemes (optional scheme codes) |
+| `worker/jobs/monthly_analytics.py` | Peer ranks, portfolio stats, factor exposures, attribution (`--full`, `--steps`) |
+| `worker/jobs/amfi_disclosures.py` | AMFI quarterly AUM and monthly TER (`--full`, `--reload`, `--ter-months N`) |
+| `worker/jobs/import_reference_data.py` | Reference imports (`--list`, `<dataset> <path-or-url>`, `--sync`, `--force`) |
+| `worker/data/reference/README.md` | Dataset formats for the reference drop folder |
+| `worker/tests/` | Returns, risk, validators, domain, ingest, analytics calculators, derived reference, AMFI disclosures |
 
 ### Root & Proxy
 
 | File | Responsibility |
 | :--- | :--- |
-| `docker-compose.yml` | Defines `db` (TimescaleDB), `redis`, `api`, and `--profile tools` services (`worker`, `migrate`) |
-| `Makefile` | Unified CLI shortcuts for dev, testing, linting, migrations, and `bootstrap-prod` |
-| `Host-level Nginx` | Handles production HTTPS termination and reverse proxying to the Docker-hosted API |
+| `docker-compose.yml` | Defines `db` (TimescaleDB 2.32 / PG17), `redis` (256 MB LRU), `api`, and `--profile tools` services (`worker`, `migrate`) |
+| `Makefile` | CLI shortcuts for dev, testing, linting, migrations, and `bootstrap-prod` |
+| `CHARTS_API.md` | Chart → endpoint → response-field reference and live data coverage |
+| Host-level Nginx | Production HTTPS termination and reverse proxy to the API |
+
 ---
 
 ## 7. Running Targeted Jobs Manually (Debugging)
 
-You can run backfill or holdings jobs on specific scheme codes without waiting for a full run:
-
 ```bash
+W="docker compose --profile tools run --rm worker python -m"
+
 # Backfill history for just 2 schemes
-docker compose --profile tools run --rm worker python -m jobs.backfill_history 122639 118989
+$W jobs.backfill_history 122639 118989
 
 # Sync holdings for just 2 schemes
-docker compose --profile tools run --rm worker python -m jobs.monthly_holdings 122639 118989
+$W jobs.monthly_holdings 122639 118989
+
+# Recompute only peer ranks and portfolio stats
+$W jobs.monthly_analytics --steps peers,portfolio
+
+# TER for the last 12 months only
+$W jobs.amfi_disclosures --ter-months 12
+
+# Re-evaluate scheme -> benchmark mapping
+$W jobs.seed_benchmarks --map-only
+
+# Reference data: list datasets, import one file, or sync the drop folder
+$W jobs.import_reference_data --list
+$W jobs.import_reference_data security_master data/reference/security_master.csv --source NSE
+$W jobs.import_reference_data --sync
 ```
+
+Holdings already stored can be re-derived without new API calls: `python -m jobs.monthly_analytics --steps portfolio` refreshes constituents, cap classes and portfolio stats from `fund_holdings`.
+
+Reference datasets: `benchmark_tri`, `benchmark_constituents`, `security_master`, `security_valuations`, `fund_facts`, `fund_managers`, `fund_profile`, `risk_free_rates`, `factor_returns`. Formats: `worker/data/reference/README.md`. Current gaps that block some charts (sectors, valuations, managers, profile fields) are listed in `CHARTS_API.md` §5.
+
+---
+
+## 8. Known Data-Source Limits & Troubleshooting
+
+| Symptom | Cause | What to do |
+| :--- | :--- | :--- |
+| `holdings weights sum to 53.36% (incomplete disclosure)` warnings; `is_complete=false` | The holdings API returns a partial list for some schemes (e.g. HDFC: 66 rows summing to 61.73 %, `holdings_count` agrees) | Source limitation, not a parsing bug. Treat those portfolios as partial; `weight_sum_pct` tells you how much is covered |
+| TER: `NNN scheme names unmatched` is high for older months (≈ 500 in early 2024 vs ≈ 30 now) | TER rows are matched by **current** scheme names; older files use earlier names ("Smallcap" vs "Small Cap", "Tax Saver" → "ELSS Tax Saver") and closed schemes | Recent TER is complete; older TER history has gaps for renamed schemes |
+| `Skipping unrecognised AAUM period label 'March 2010'` warnings | AMFI published monthly figures before Apr 2010; the job loads quarters from Apr–Jun 2010 | Expected; ignore |
+| `AAUM …: N schemes (M not in fund master)` | Closed schemes are no longer in AMFI's daily NAV file | Expected |
+| Market-cap split all `null`, `security_master` / `benchmark_constituents` = 0 | Holdings of the index proxy funds (147666, 147622, 147623) were not synced | Sync those three, or run the full holdings job |
+| Sector charts show one `UNCLASSIFIED` row; attribution has 0 periods | No sector source (holdings API and derived data have none) and no `security_valuations` | Import `security_master` (with `sector`) and `security_valuations` |
+| `/managers` empty; riskometer / exit load / minimums null | `fund_managers` / `fund_profile` not imported | Import those datasets (`worker/data/reference/README.md`) |
+| Benchmark ids differ between installs | Ids are assigned in insert order (fresh install: NIFTY50 = 1) | Resolve benchmarks by `code` from `GET /api/v1/benchmarks` |
+| API tests fail after a reset | `api/tests` are integration tests against the live DB and need scheme 118989 and 119775 with history, metrics and holdings | Run a bootstrap that includes them (both full and the limited recipe do) |
+
+### Fixes from the 2026-12-22 clean-bootstrap verification
+
+| Problem found | Fix |
+| :--- | :--- |
+| The same quarantined NAVs (AMFI zero/negative placeholders) were re-inserted into `nav_anomalies` on every nightly run (+247 rows/night) | `worker/repositories/nav_repo.py::insert_anomalies` skips an anomaly already recorded for the same scheme, date and NAV; `anomalies_quarantined` now counts new rows only |
+| The holdings API tags commercial paper / certificates of deposit as `EQUITY`, so liquid funds showed ~2 % "small-cap equity" | `worker/ingest/holdings_client.py::_infer_asset_class`: a conclusive ISIN structure (security type 01 / 07 / 08 / 14 / 16, sovereign, `INF`) wins over the provider's label |
+| REIT / InvIT units counted as equity | Names matching REIT / InvIT are classified `OTHER` |
+| Debt funds with 1–2 % equity got a `SMALL` style box | `worker/calculators/portfolio.py`: style size/value only when ≥ 10 % of NAV is classified equity |
+| API tests hard-coded a scheme outside the test data and assumed NIFTY50 = benchmark id 2 | Tests use 118989 / 119775 and resolve benchmark ids by code |

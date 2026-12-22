@@ -1,4 +1,5 @@
 import hashlib
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -27,24 +28,32 @@ def _prev_month_end(ref: date | None = None) -> date:
     return today.replace(day=1) - timedelta(days=1)
 
 
+_REIT_INVIT = re.compile(
+    r"\b(reit|invit)s?\b|infrastructure investment trust|real estate investment trust",
+    re.IGNORECASE,
+)
+
+
 def _infer_asset_class(item: dict[str, Any], name: str, has_isin: bool) -> str:
+    # A conclusive ISIN structure wins over the provider's label: the holdings API tags
+    # commercial paper / certificates of deposit (security types 14 / 16) as EQUITY.
+    if has_isin:
+        from_isin = asset_class_from_isin(item.get("isin") or item.get("stock_isin"))
+        if from_isin:
+            return from_isin
     raw = (
         item.get("asset_type")
         or item.get("asset_class")
         or item.get("instrument_type")
         or ""
     ).strip().upper()
+    if raw in {"REIT", "INVIT", "GOLD", "COMMODITY"} or _REIT_INVIT.search(name):
+        return "OTHER"  # REIT / InvIT units are not equity shares, whatever the label says
     if raw in {"EQUITY", "DEBT", "CASH", "OTHER"}:
         return raw
-    if raw in {"REIT", "INVIT", "GOLD", "COMMODITY"}:
-        return "OTHER"
     lower = f"{raw} {name}".lower()
     if any(k in lower for k in _CASH_KEYWORDS):
         return "CASH"
-    if has_isin:
-        from_isin = asset_class_from_isin(item.get("isin") or item.get("stock_isin"))
-        if from_isin:
-            return from_isin
     if any(k in lower for k in _DEBT_KEYWORDS):
         return "DEBT"
     return "EQUITY" if has_isin else "OTHER"

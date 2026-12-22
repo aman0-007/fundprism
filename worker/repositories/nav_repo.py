@@ -43,7 +43,13 @@ def upsert_benchmark_history(rows: list[tuple[int, date, float]]) -> int:
 
 
 def insert_anomalies(anomalies: list[NavAnomaly]) -> int:
-    """Stores quarantined ±15% NAV spikes for review."""
+    """
+    Stores quarantined ±15% NAV spikes for review. Returns the number of new rows.
+
+    AMFI keeps publishing the same NAV for a scheme until it changes (holidays, stale or
+    placeholder NAVs), so an anomaly already recorded for the same scheme, date and NAV is
+    not inserted again.
+    """
     if not anomalies:
         return 0
 
@@ -53,27 +59,38 @@ def insert_anomalies(anomalies: list[NavAnomaly]) -> int:
             scheme_code, nav_date, prev_nav, incoming_nav, pct_change,
             status, resolution, resolved_at
         )
-        VALUES (
-            %s, %s, %s, %s, %s,
-            CASE WHEN %s THEN 'REJECTED' ELSE 'PENDING' END,
-            CASE WHEN %s THEN 'NON_POSITIVE_NAV' END,
-            CASE WHEN %s THEN NOW() END
+        SELECT
+            %(scheme_code)s::int, %(nav_date)s::date, %(prev_nav)s::numeric,
+            %(incoming_nav)s::numeric, %(pct_change)s::numeric,
+            CASE WHEN %(rejected)s::boolean THEN 'REJECTED' ELSE 'PENDING' END,
+            CASE WHEN %(rejected)s::boolean THEN 'NON_POSITIVE_NAV' END,
+            CASE WHEN %(rejected)s::boolean THEN NOW() END
+        WHERE NOT EXISTS (
+            SELECT 1 FROM nav_anomalies
+            WHERE scheme_code = %(scheme_code)s::int
+              AND nav_date = %(nav_date)s::date
+              AND incoming_nav = %(incoming_nav)s::numeric
         );
     """
-    rows = []
-    for a in anomalies:
-        rejected = a.incoming_nav <= 0
-        rows.append(
-            (
-                a.scheme_code, a.nav_date, a.prev_nav, a.incoming_nav, a.pct_change,
-                rejected, rejected, rejected,
-            )
-        )
+    rows = [
+        {
+            "scheme_code": a.scheme_code,
+            "nav_date": a.nav_date,
+            "prev_nav": a.prev_nav,
+            "incoming_nav": a.incoming_nav,
+            "pct_change": a.pct_change,
+            "rejected": a.incoming_nav <= 0,
+        }
+        for a in anomalies
+    ]
 
+    inserted = 0
     with get_connection() as conn, conn.cursor() as cur:
-        cur.executemany(sql, rows)
+        for row in rows:
+            cur.execute(sql, row)
+            inserted += cur.rowcount
 
-    return len(rows)
+    return inserted
 
 
 def get_latest_navs_map() -> dict[int, float]:
