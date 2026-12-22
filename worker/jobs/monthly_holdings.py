@@ -71,12 +71,20 @@ def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
             if not (result and result["holdings"]):
                 empty.append(code)
             if result:
-                update_fund_aum(code, result["aum_cr"])
-                _record_monthly_facts(result)
+                try:
+                    update_fund_aum(code, result["aum_cr"])
+                    _record_monthly_facts(result)
+                    inserted = replace_fund_holdings(
+                        code, result["as_of_date"], result["holdings"]
+                    )
+                except Exception as exc:  # one fund's bad data must not stop the others
+                    logger.error("Saving holdings failed for scheme %d: %s", code, exc)
+                    failed.append(code)
+                    time.sleep(delay)
+                    continue
                 total = result.get("weight_total")
                 if result["holdings"] and not is_complete(total):
                     incomplete.append((code, total or 0.0))
-                inserted = replace_fund_holdings(code, result["as_of_date"], result["holdings"])
                 if inserted > 0:
                     synced += 1
                     total_rows += inserted
@@ -106,7 +114,7 @@ def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
     _log_coverage(incomplete, empty)
     if failed:
         logger.warning(
-            "%d schemes failed to fetch; re-run them with:\n"
+            "%d schemes failed to fetch or save; re-run them with:\n"
             "  python -m jobs.monthly_holdings %s",
             len(failed), " ".join(map(str, failed)),
         )

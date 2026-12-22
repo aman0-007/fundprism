@@ -191,6 +191,11 @@ class WeightReport:
     repairs: list[str] = field(default_factory=list)
 
 
+def _is_real_isin(isin: str) -> bool:
+    """12 characters starting with two letters (a country code)."""
+    return len(isin) == 12 and isin[:2].isalpha()
+
+
 def _raw_weight(item: dict[str, Any]) -> Any:
     for key in ("weight_pct", "weight", "percentage"):
         if item.get(key) is not None:
@@ -238,7 +243,9 @@ def normalize_weights(raw_holdings: list[dict[str, Any]]) -> tuple[list[ParsedHo
         if weight is None:
             report.skipped["unreadable weight"] += 1
             continue
-        if _TOTAL_ROW.search(name):
+        isin = (item.get("isin") or item.get("stock_isin") or "").strip()
+        # A real company may be named "Total ...": only rows without a real ISIN are totals.
+        if _TOTAL_ROW.search(name) and not _is_real_isin(isin):
             report.skipped["total row"] += 1
             continue
         # A single holding cannot exceed 100 % of the portfolio (either way, for derivative
@@ -248,7 +255,6 @@ def normalize_weights(raw_holdings: list[dict[str, Any]]) -> tuple[list[ParsedHo
             report.skipped["invalid weight"] += 1
             continue
 
-        isin = (item.get("isin") or item.get("stock_isin") or "").strip()
         has_isin = bool(isin and isin != "-")
         if not has_isin:
             isin = _synthetic_isin(name)
@@ -291,7 +297,11 @@ def _fix_double_counted_cash(rows: list[ParsedHolding], report: WeightReport) ->
 
 def _fix_scale(rows: list[ParsedHolding], report: WeightReport) -> None:
     total = sum(r.weight for r in rows)
-    if 0 < total <= _FRACTION_MAX_SUM:
+    # Fractions only if the signed sum is in (0, 1.5] and every row is within +-1.5: a
+    # percent list such as 60, -59.5, 0.7 also adds up to 1.2.
+    if 0 < total <= _FRACTION_MAX_SUM and all(
+        abs(r.weight) <= _FRACTION_MAX_SUM for r in rows
+    ):
         for r in rows:
             r.weight *= 100.0
         report.repairs.append("fractions: multiplied every row by 100")

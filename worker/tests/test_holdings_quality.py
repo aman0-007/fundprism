@@ -46,6 +46,12 @@ def test_fractions_with_negative_cash_use_signed_sum() -> None:
     assert sum(weights) == pytest.approx(100.01)
 
 
+def test_percent_list_with_small_signed_sum_is_not_read_as_fractions() -> None:
+    weights = _weights(_rows(60, -59.5, 0.7))
+    assert weights == [60.0, -59.5, 0.7]  # adds up to 1.2 but rows are beyond +-1.5
+    assert sum(weights) == pytest.approx(1.2)
+
+
 def test_cash_carrying_an_extra_one_is_repaired() -> None:
     rows, report = normalize_weights(_rows(0.5, 0.492, cash=1.008))
     assert [round(r.weight, 4) for r in rows] == [50.0, 49.2, 0.8]
@@ -93,6 +99,18 @@ def test_total_rows_are_dropped() -> None:
     rows, report = normalize_weights(raw)
     assert [r.weight for r in rows] == [60.0, 40.0]
     assert report.skipped["total row"] == 3
+
+
+def test_company_named_total_with_a_real_isin_is_kept() -> None:
+    raw = _rows(60, 30) + [
+        {"stock_name": "Total Transport Systems Ltd", "isin": "INE336X01012", "weight_pct": 10},
+        {"stock_name": "Grand Total", "weight_pct": 100},
+        {"stock_name": "Grand Total", "isin": "-", "weight_pct": 100},
+    ]
+    rows, report = normalize_weights(raw)
+    assert [(r.name, r.weight) for r in rows][-1] == ("Total Transport Systems Ltd", 10.0)
+    assert sum(r.weight for r in rows) == 100.0
+    assert report.skipped["total row"] == 2
 
 
 @pytest.mark.parametrize(("raw", "expected"), [("9.1%", 9.1), (" 7.25 ", 7.25), (12, 12.0)])
@@ -249,6 +267,42 @@ def test_job_logs_incomplete_and_empty_funds(monkeypatch) -> None:
     out = "\n".join(messages)
     assert "1 schemes have incomplete holdings (weights outside 95-105%): 2 (53.00%)" in out
     assert "2 schemes have no holdings: 3 4" in out
+
+
+def test_one_fund_failing_to_save_does_not_stop_the_others(monkeypatch) -> None:
+    from jobs import monthly_holdings as job
+
+    @contextmanager
+    def fake_job(_name: str):
+        class Run:
+            def record(self, *_a) -> None:
+                pass
+        yield Run()
+
+    saved: list[int] = []
+
+    def fake_replace(code: int, _d: date, rows: list[dict[str, Any]]) -> int:
+        if code == 2:
+            raise RuntimeError("numeric field overflow")
+        saved.append(code)
+        return len(rows)
+
+    monkeypatch.setattr(job, "fetch_scheme_holdings", lambda code: {
+        "scheme_code": code, "as_of_date": D, "aum_cr": None, "ber_pct": None,
+        "holdings": _holdings(60, 40), "weight_total": 100.0})
+    monkeypatch.setattr(job, "update_fund_aum", lambda *_a: None)
+    monkeypatch.setattr(job, "replace_fund_holdings", fake_replace)
+    monkeypatch.setattr(job, "refresh_derived_security_data", lambda: {})
+    monkeypatch.setattr(job, "refresh_portfolio_stats", lambda _s: 0)
+    monkeypatch.setattr(job, "track_job", fake_job)
+    monkeypatch.setattr(job, "clear_api_cache", lambda: 0)
+    monkeypatch.setattr(job.time, "sleep", lambda _s: None)
+    with _captured_log(job.logger) as messages:
+        job.run_monthly_holdings([1, 2, 3])
+    out = "\n".join(messages)
+    assert saved == [1, 3]
+    assert "Saving holdings failed for scheme 2: numeric field overflow" in out
+    assert "1 schemes failed to fetch or save" in out and "monthly_holdings 2" in out
 
 
 # --- 3. holdings from a file -------------------------------------------------------------
