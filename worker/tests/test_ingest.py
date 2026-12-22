@@ -72,3 +72,50 @@ def test_quarantined_spike_that_reverts_is_not_confirmed() -> None:
         [NavRecord(7, date(2026, 12, 18), 100.0)], pending, threshold_pct=15.0
     )
     assert ids == [] and confirmed == [] and len(remaining) == 1
+
+
+# --- holdings API retries -------------------------------------------------------------------
+
+def _mock_holdings_client(monkeypatch, statuses: list[int]) -> list[float]:
+    """Serves the given status codes in order; returns the list of sleeps taken."""
+    import httpx
+
+    from ingest import holdings_client
+
+    responses = iter(statuses)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        status = next(responses)
+        return httpx.Response(status, json={"holdings": []} if status == 200 else {})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(holdings_client.httpx, "Client",
+                        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    sleeps: list[float] = []
+    monkeypatch.setattr(holdings_client.time, "sleep", sleeps.append)
+    return sleeps
+
+
+def test_holdings_fetch_retries_429_then_succeeds(monkeypatch) -> None:
+    from ingest.holdings_client import _get_with_retry
+
+    sleeps = _mock_holdings_client(monkeypatch, [429, 429, 200])
+    assert _get_with_retry("https://x/1", {}, 1, max_retries=5) == {"holdings": []}
+    assert sleeps == [2.0, 4.0]
+
+
+def test_holdings_fetch_gives_up_after_max_retries(monkeypatch) -> None:
+    from ingest.holdings_client import HoldingsFetchError, _get_with_retry
+
+    sleeps = _mock_holdings_client(monkeypatch, [429] * 4)
+    with pytest.raises(HoldingsFetchError, match="429 after 3 retries"):
+        _get_with_retry("https://x/1", {}, 1, max_retries=3)
+    assert len(sleeps) == 3
+
+
+def test_holdings_fetch_404_is_not_covered_and_not_retried(monkeypatch) -> None:
+    from ingest.holdings_client import _get_with_retry
+
+    sleeps = _mock_holdings_client(monkeypatch, [404])
+    assert _get_with_retry("https://x/1", {}, 1, max_retries=5) is None
+    assert sleeps == []

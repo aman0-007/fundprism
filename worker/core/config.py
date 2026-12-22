@@ -27,6 +27,10 @@ class WorkerSettings(BaseSettings):
     holdings_api_url: str = Field("", alias="HOLDINGS_API_URL")
     holdings_api_key: str = Field("", alias="HOLDINGS_API_KEY")
     holdings_api_host: str = Field("", alias="HOLDINGS_API_HOST")
+    # Pause between holdings requests, and retries of a rate-limited (429) or timed-out one.
+    # The provider enforces a per-second burst limit on top of the monthly quota.
+    holdings_request_delay_s: float = Field(1.0, alias="HOLDINGS_REQUEST_DELAY_S")
+    holdings_max_retries: int = Field(5, alias="HOLDINGS_MAX_RETRIES")
 
     # Unit of `snapshot.aum_crores` returned by the holdings API: "crore", "lakh", "rupee" or
     # "none" (default: AUM from the holdings API is ignored until the unit is confirmed).

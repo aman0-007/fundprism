@@ -4,8 +4,9 @@ from datetime import date
 
 from core import close_pool, get_logger
 from core.cache import clear_api_cache
+from core.config import get_settings
 from core.job_tracking import track_job
-from ingest.holdings_client import fetch_scheme_holdings
+from ingest.holdings_client import HoldingsFetchError, fetch_scheme_holdings
 from repositories.fund_repo import get_active_growth_scheme_codes
 from repositories.holdings_repo import update_fund_aum, upsert_fund_holdings
 from repositories.reference_repo import upsert_fund_facts
@@ -38,13 +39,21 @@ def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
     codes = scheme_codes or get_active_growth_scheme_codes()
     logger.info("=== Monthly Holdings Sync Started for %d schemes ===", len(codes))
 
+    delay = get_settings().holdings_request_delay_s
+    failed: list[int] = []
+
     with track_job("monthly_holdings") as run:
         synced = 0
         total_rows = 0
         snapshots: list[tuple[int, date]] = []
 
         for code in codes:
-            result = fetch_scheme_holdings(code)
+            try:
+                result = fetch_scheme_holdings(code)
+            except HoldingsFetchError as exc:
+                logger.warning("Holdings fetch failed for %s", exc)
+                failed.append(code)
+                result = None
             if result:
                 update_fund_aum(code, result["aum_cr"])
                 _record_monthly_facts(result)
@@ -53,7 +62,7 @@ def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
                     synced += 1
                     total_rows += inserted
                     snapshots.append((code, result["as_of_date"]))
-            time.sleep(0.25)  # Stay comfortably under 1,000 req/hr limit
+            time.sleep(delay)  # the provider rate-limits bursts (HOLDINGS_REQUEST_DELAY_S)
 
         for key, value in refresh_derived_security_data().items():
             run.record(key, value)
@@ -61,6 +70,7 @@ def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
         run.record("schemes_synced", synced)
         run.record("holding_rows", total_rows)
         run.record("portfolio_stats", stats_written)
+        run.record("fetch_failed", len(failed))
 
     # Clear API cache after holdings sync
     clear_api_cache()
@@ -72,6 +82,12 @@ def run_monthly_holdings(scheme_codes: list[int] | None = None) -> None:
         total_rows,
         stats_written,
     )
+    if failed:
+        logger.warning(
+            "%d schemes failed to fetch; re-run them with:\n"
+            "  python -m jobs.monthly_holdings %s",
+            len(failed), " ".join(map(str, failed)),
+        )
 
 
 if __name__ == "__main__":

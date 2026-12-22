@@ -1,5 +1,6 @@
 import hashlib
 import re
+import time
 from datetime import date, timedelta
 from typing import Any
 
@@ -106,11 +107,60 @@ def _aum_in_crore(snapshot: dict[str, Any], payload: dict[str, Any]) -> float | 
     return round(raw * factor, 2) if raw is not None else None
 
 
+class HoldingsFetchError(Exception):
+    """The holdings API could not be read for a scheme, even after retries."""
+
+
+def _retry_wait(resp: httpx.Response | None, attempt: int) -> float:
+    """Seconds to wait before retry `attempt` (1-based): Retry-After if given, else backoff."""
+    if resp is not None:
+        try:
+            return min(max(float(resp.headers.get("retry-after", "")), 1.0), 120.0)
+        except ValueError:
+            pass
+    return float(min(2 ** attempt, 60))
+
+
+def _get_with_retry(
+    url: str, headers: dict[str, str], scheme_code: int, max_retries: int
+) -> dict[str, Any] | None:
+    """GET the holdings payload; None on 404. Retries 429s, 5xx and timeouts with backoff,
+    then raises HoldingsFetchError so the job can report the scheme as failed."""
+    attempt = 0
+    with httpx.Client(timeout=20.0) as client:
+        while True:
+            resp: httpx.Response | None = None
+            try:
+                resp = client.get(url, headers=headers)
+                if resp.status_code == 404:
+                    return None
+                if resp.status_code != 429 and resp.status_code < 500:
+                    resp.raise_for_status()
+                    return resp.json()
+                error = f"HTTP {resp.status_code}"
+            except httpx.TransportError as exc:  # timeouts, connection resets
+                error = str(exc) or type(exc).__name__
+            except (httpx.HTTPError, ValueError) as exc:  # other 4xx, bad JSON: not retryable
+                raise HoldingsFetchError(f"scheme {scheme_code}: {exc}") from exc
+            attempt += 1
+            if attempt > max_retries:
+                raise HoldingsFetchError(
+                    f"scheme {scheme_code}: {error} after {max_retries} retries"
+                )
+            wait = _retry_wait(resp, attempt)
+            logger.info(
+                "Scheme %d: %s, retry %d/%d in %.0fs.", scheme_code, error, attempt, max_retries,
+                wait,
+            )
+            time.sleep(wait)
+
+
 def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
     """
     Fetches monthly portfolio holdings, AUM, and expense ratio for a scheme
     from the configured freemium Holdings API (MF Forecast via RapidAPI).
-    Returns None if not configured or if the scheme is not covered (404).
+    Returns None if not configured or if the scheme is not covered (404); raises
+    HoldingsFetchError when the API stays unreachable or rate-limited after retries.
     """
     settings = get_settings()
     if not settings.holdings_api_url or not settings.holdings_api_key:
@@ -125,15 +175,8 @@ def fetch_scheme_holdings(scheme_code: int) -> dict[str, Any] | None:
     if settings.holdings_api_host:
         headers["x-rapidapi-host"] = settings.holdings_api_host
 
-    try:
-        with httpx.Client(timeout=20.0) as client:
-            resp = client.get(url, headers=headers)
-            if resp.status_code == 404:
-                return None
-            resp.raise_for_status()
-            payload = resp.json()
-    except httpx.HTTPError as exc:
-        logger.warning("Holdings fetch failed for scheme %d: %s", scheme_code, exc)
+    payload = _get_with_retry(url, headers, scheme_code, settings.holdings_max_retries)
+    if payload is None:
         return None
 
     snapshot = payload.get("snapshot") if isinstance(payload.get("snapshot"), dict) else {}
