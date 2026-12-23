@@ -9,6 +9,7 @@ Usage:
 """
 
 import csv
+import re
 import sys
 import time
 from datetime import date, timedelta
@@ -33,6 +34,20 @@ HEADERS = {
 SUB_CATEGORIES = {1: range(1, 13), 3: (30, 31, 32, 33, 34, 35, 40)}
 DAYS_BACK = 10
 DEFAULT_TARGET = "data/reference/fund_profile_amfi_riskometer.csv"
+# "(erstwhile Value Discovery Fund)", also with brackets inside.
+FORMER_NAME = re.compile(
+    r"\((?=[^)]*(?:erstwhile|formerly|earlier|previously|known as))[^()]*(?:\([^()]*\)[^()]*)*\)?",
+    re.IGNORECASE,
+)
+
+
+def loose_name(name: str) -> str:
+    """
+    Same text for "Large & Midcap Fund" and "Large and Mid Cap Fund (Formerly ...)": without
+    former names, spaces, "and" and "fund". Used only when the exact name is not found.
+    """
+    words = scheme_match_key(FORMER_NAME.sub(" ", name)).split()
+    return "".join(w for w in words if w not in ("and", "fund"))
 
 
 def fetch(client: httpx.Client, category: int, sub_category: int, day: date) -> list[dict]:
@@ -60,7 +75,9 @@ def latest_day(client: httpx.Client, today: date) -> date:
 
 
 def to_rows(
-    records: list[dict[str, Any]], index: dict[str, list[SchemePlan]]
+    records: list[dict[str, Any]],
+    index: dict[str, list[SchemePlan]],
+    loose_index: dict[str, list[SchemePlan]],
 ) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """(rows, names not in our funds, names with no usable level)."""
     rows: dict[int, dict[str, Any]] = {}
@@ -71,7 +88,7 @@ def to_rows(
         if level not in RISKOMETER_LEVELS:
             no_level.append(f"{name} ({level or 'empty'})")
             continue
-        plans = index.get(scheme_match_key(name))
+        plans = index.get(scheme_match_key(name)) or loose_index.get(loose_name(name))
         if not plans:
             unmatched.append(name)
             continue
@@ -89,7 +106,11 @@ def main(argv: list[str]) -> int:
             for sub in sub_categories:
                 records += fetch(client, category, sub, day)
                 time.sleep(0.3)
-    rows, unmatched, no_level = to_rows(records, build_scheme_index(funds_for_name_matching()))
+    funds = funds_for_name_matching()
+    loose = [{**f, "scheme_name": loose_name(str(f["scheme_name"]))} for f in funds]
+    rows, unmatched, no_level = to_rows(
+        records, build_scheme_index(funds), build_scheme_index(loose)
+    )
     if not rows:
         first = records[0] if records else None
         print(f"Nothing matched, so no file was written. First record: {first}", file=sys.stderr)
