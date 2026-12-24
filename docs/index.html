@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<!-- The page GitHub Pages shows. It reads openapi.json beside it, so `make openapi` keeps it current. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FundPrism API</title>
+  <meta name="description" content="Free read-only API for Indian mutual funds. Read about each endpoint and try it in your browser.">
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css"
+        integrity="sha384-wxLW6kwyHktdDGr6Pv1zgm/VGJh99lfUbzSn6HNHBENZlCN7W602k9VkGdxuFvPn" crossorigin="anonymous">
+  <style>
+    body { margin: 0; }
+    header { background: #131b2c; font: 15px system-ui, sans-serif; }
+    header div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; max-width: 1460px; margin: auto; padding: 14px 20px; box-sizing: border-box; }
+    header a { color: #a9c0f3; }
+    header img { height: 30px; margin-right: auto; }
+  </style>
+</head>
+<body>
+  <header><div>
+    <img src="logo.svg" alt="FundPrism">
+    <a href="https://fundprism.sai9.tech">Website</a>
+    <a href="https://github.com/aman0-007/fundprism">Code</a>
+  </div></header>
+  <div id="swagger-ui"></div>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"
+          integrity="sha384-wmyclcVGX/WhUkdkATwhaK1X1JtiNrr2EoYJ+diV3vj4v6OC5yCeSu+yW13SYJep" crossorigin="anonymous"></script>
+  <script>
+    fetch("openapi.json")
+      .then((response) => response.json())
+      .then((spec) => SwaggerUIBundle({
+        // Requests go to the live API, not to GitHub.
+        spec: { ...spec, servers: [{ url: "https://api.fundprism.sai9.tech" }] },
+        dom_id: "#swagger-ui",
+        deepLinking: true,
+        docExpansion: "list",
+      }));
+  </script>
+</body>
+</html>
