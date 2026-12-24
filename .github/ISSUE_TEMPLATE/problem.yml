@@ -1,0 +1,23 @@
+name: Problem or wrong figure
+description: The API returns something wrong or does not work
+body:
+  - type: input
+    id: request
+    attributes:
+      label: Request
+      description: Paste the address you called
+      placeholder: https://api.fundprism.sai9.tech/api/v1/funds/118955
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong?
+      description: Say what the API returned, what you expected and where that comes from. Please leave out passwords and keys.
+    validations:
+      required: true
+  - type: input
+    id: time
+    attributes:
+      label: When did it happen?
+      placeholder: 24 December, about 3 pm IST
