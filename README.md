@@ -16,7 +16,7 @@ A free, read-only API for Indian mutual funds: prices, risk, holdings, peers and
 [![OpenAPI](https://img.shields.io/badge/OpenAPI-3.1-6ba539?logo=openapiinitiative&logoColor=white)](docs/openapi.yaml)
 [![License: all rights reserved](https://img.shields.io/badge/license-all_rights_reserved-5b667a)](LICENSE)
 
-[**Try the API in your browser**](https://api.fundprism.sai9.tech/docs) or see the [website built on it](https://fundprism.sai9.tech) ([code](https://github.com/aman0-007/fundprism-web))
+[**Try the API in your browser**](https://aman0-007.github.io/fundprism/) or see the [website built on it](https://fundprism.sai9.tech) ([code](https://github.com/aman0-007/fundprism-web))
 
 </div>
 
@@ -31,7 +31,7 @@ The figures describe the past. They are not investment advice.
 
 ## Try it
 
-Open the [Swagger page](https://api.fundprism.sai9.tech/docs), pick an endpoint, press **Try it out**, then **Execute**.
+Open the [Swagger page](https://aman0-007.github.io/fundprism/) (or the [copy on the API server](https://api.fundprism.sai9.tech/docs)), pick an endpoint, press **Try it out**, then **Execute**.
 
 ![Running a SIP backtest in Swagger](.github/assets/try-it.gif)
 
@@ -118,7 +118,7 @@ The database starts empty. `make bootstrap-prod` fills it with the full history,
 | `make test` | Runs the tests. The API tests need a filled database |
 | `make lint` | Checks the code style |
 | `make verify-data` | Reports missing or odd data. Changes nothing |
-| `make openapi` | Rewrites the files in `docs/` after an endpoint changes |
+| `make openapi` | Rewrites the API description in `docs/` after an endpoint changes. Push it to update the Swagger page |
 | `make deploy` | Updates a server after `git pull`: backup, build, migrate, restart |
 
 Server setup, scheduled jobs, backups and a description of every file are in [BACKEND_GUIDE.md](BACKEND_GUIDE.md).
@@ -134,7 +134,7 @@ worker/jobs/             Nightly, monthly and one-time jobs
 worker/ingest/           Downloads from AMFI, MFapi.in and RapidAPI
 worker/calculators/      The formulas
 db/migrations/           The tables
-docs/                    The API description as JSON, YAML and a page
+docs/                    The API description, and the Swagger page on GitHub Pages
 ```
 
 ## Problems and wrong figures
